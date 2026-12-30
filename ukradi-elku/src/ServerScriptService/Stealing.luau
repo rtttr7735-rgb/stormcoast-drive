@@ -34,9 +34,9 @@ function Stealing.thiefOf(slot)
 	return nil
 end
 
-local function attach(thief, root, id, mutation)
+local function attach(thief, root, base, slot)
 	local cframe = root.CFrame * CFrame.new(0, 2.6, 0)
-	local model = Trees.create(id, mutation, "Carried", { cframe = cframe })
+	local model = Trees.create(slot.id, slot.mutation, "Carried", { cframe = cframe, base = base.index })
 	local weld = Instance.new("Weld")
 	weld.Name = "CarryWeld"
 	weld.Part0 = root
@@ -74,7 +74,7 @@ function Stealing.start(thief, base, slot)
 		base = base,
 		slot = slot,
 		position = root.Position,
-		model = attach(thief, root, slot.id, slot.mutation),
+		model = attach(thief, root, base, slot),
 	}
 	Status.setCarrying(thief, true)
 	local name = Config.nameOf(slot.id, slot.mutation)

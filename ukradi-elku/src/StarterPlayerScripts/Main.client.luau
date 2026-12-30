@@ -2,6 +2,10 @@
 
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 
+if not game:IsLoaded() then
+	game.Loaded:Wait()
+end
+
 local Audio = require(script.Parent:WaitForChild("Audio"))
 local Interface = require(script.Parent:WaitForChild("Interface"))
 local World = require(script.Parent:WaitForChild("World"))

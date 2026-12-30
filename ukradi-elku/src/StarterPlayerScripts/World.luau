@@ -37,11 +37,11 @@ end
 
 local trees = {}
 
--- Ёлки, которые стоят на базе игрока
-function World.myTrees()
+-- Ёлки игрока: "Slot" — стоят на базе, "Walk" — скачут к нему, "Carried" — их уносит вор
+function World.myTrees(state)
 	local list = {}
 	for model in trees do
-		if model:GetAttribute("State") == "Slot" and isMine(model) then
+		if model:GetAttribute("State") == state and isMine(model) then
 			table.insert(list, model)
 		end
 	end
@@ -383,7 +383,9 @@ function World.knock(velocity, seconds)
 end
 
 function World.hit(position)
-	Audio.play("hit")
+	if (position - workspace.CurrentCamera.CFrame.Position).Magnitude < 100 then
+		Audio.play("hit")
+	end
 	burst(position, 25, rgb(255, 255, 255), 18, 1.2, 0.6)
 end
 

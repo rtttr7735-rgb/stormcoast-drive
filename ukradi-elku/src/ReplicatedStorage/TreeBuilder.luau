@@ -476,6 +476,7 @@ TreeBuilder.extras = extras
 local function newModel(name)
 	local model = Instance.new("Model")
 	model.Name = name
+	model.ModelStreamingMode = Enum.ModelStreamingMode.Persistent -- ёлку видно всегда и целиком
 	local root = Instance.new("Part")
 	root.Name = "Root"
 	root.Size = Vector3.one

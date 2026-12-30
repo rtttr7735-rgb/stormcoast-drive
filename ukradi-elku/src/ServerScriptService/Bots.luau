@@ -27,6 +27,7 @@ local list = {}
 local function buildModel(info)
 	local model = Instance.new("Model")
 	model.Name = info.name
+	model.ModelStreamingMode = Enum.ModelStreamingMode.Persistent
 	local root = Instance.new("Part")
 	root.Name = "Root"
 	root.Size = Vector3.one
@@ -195,7 +196,7 @@ local function think(bot, seconds)
 			Stealing.giveBack(thief)
 		end
 	elseif flat(bot.home.Position - bot.position).Magnitude > 0.5 then
-		say(bot, if root then `😮‍💨 {bot.info.name} устал` else `☃️ {bot.info.name}`)
+		say(bot, if root then `😴 {bot.info.name} устал` else `☃️ {bot.info.name}`)
 		stepTo(bot, bot.home.Position, seconds)
 		if flat(bot.home.Position - bot.position).Magnitude <= 0.5 then
 			bot.model.PrimaryPart.CFrame = bot.home

@@ -44,7 +44,7 @@ local function addLabel(model, lines)
 		label.Parent = gui
 		local stroke = Instance.new("UIStroke")
 		stroke.Color = Color3.fromRGB(15, 20, 30)
-		stroke.Thickness = 2
+		stroke.Thickness = 1.5
 		stroke.Parent = label
 	end
 	gui.Adornee = model.PrimaryPart

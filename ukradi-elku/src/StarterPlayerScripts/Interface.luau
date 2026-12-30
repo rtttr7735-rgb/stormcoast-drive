@@ -47,12 +47,17 @@ local function round(radius)
 	return make("UICorner", { CornerRadius = UDim.new(0, radius) })
 end
 
+-- UIScale не меняет толщину обводок, поэтому на телефоне утончаем их сами
+local strokeScale = 1
+
+local function stroke(color, thickness, mode)
+	local item = make("UIStroke", { Color = color, Thickness = thickness * strokeScale, ApplyStrokeMode = mode })
+	item:SetAttribute("FullThickness", thickness)
+	return item
+end
+
 local function outline(color, thickness)
-	return make("UIStroke", {
-		Color = color,
-		Thickness = thickness or 3,
-		ApplyStrokeMode = Enum.ApplyStrokeMode.Border,
-	})
+	return stroke(color, thickness or 3, Enum.ApplyStrokeMode.Border)
 end
 
 local function frame(properties, children)
@@ -82,8 +87,9 @@ local function button(properties, children, onClick)
 	return item
 end
 
-local function shadow()
-	return make("UIStroke", { Color = DARK, Thickness = 2.5 })
+-- Тёмная обводка букв
+local function shadow(thickness)
+	return stroke(DARK, thickness or 2.5, Enum.ApplyStrokeMode.Contextual)
 end
 
 ---------------------------------------------------------------- МАСШТАБ
@@ -95,6 +101,7 @@ local screen = make("ScreenGui", {
 	DisplayOrder = 5,
 })
 
+local side -- панель слева, создаётся ниже
 local scaled = {} -- { scale = UIScale, width, height }: панели, которые подстраиваются под экран
 
 local function updateScale()
@@ -104,6 +111,16 @@ local function updateScale()
 		-- большое окно не должно вылезать за край даже на маленьком телефоне
 		panel.scale.Scale = math.min(common, (view.X - 16) / panel.width, (view.Y - 60) / panel.height)
 	end
+	strokeScale = common
+	for _, item in screen:GetDescendants() do
+		if item:IsA("UIStroke") then
+			item.Thickness = item:GetAttribute("FullThickness") * common
+		end
+	end
+	-- на телефоне внизу слева джойстик, поэтому панель прижимаем кверху
+	local small = view.Y < 500
+	side.AnchorPoint = Vector2.new(0, if small then 0 else 0.5)
+	side.Position = if small then UDim2.fromOffset(10, 4) else UDim2.new(0, 14, 0.5, -10)
 end
 
 local function autoScale(panel)
@@ -114,13 +131,7 @@ end
 
 ---------------------------------------------------------------- ДЕНЬГИ И КНОПКИ СЛЕВА
 
-local side = frame({
-	Name = "Side",
-	AnchorPoint = Vector2.new(0, 0.5),
-	Position = UDim2.new(0, 12, 0.5, -10),
-	Size = UDim2.fromOffset(236, 292),
-	Parent = screen,
-})
+side = frame({ Name = "Side", Size = UDim2.fromOffset(264, 292), Parent = screen })
 autoScale(side)
 
 local moneyText = label({
@@ -153,8 +164,8 @@ frame({
 local function sideButton(column, row, icon, text, color, onClick)
 	return button({
 		Name = text,
-		Position = UDim2.fromOffset(column * 122, 92 + row * 102),
-		Size = UDim2.fromOffset(114, 94),
+		Position = UDim2.fromOffset(column * 136, 92 + row * 102),
+		Size = UDim2.fromOffset(128, 94),
 		BackgroundColor3 = color,
 		Text = "",
 		Parent = side,
@@ -279,7 +290,7 @@ function Interface.announce(title, about, color)
 	}, {
 		label({ Name = "Title", Size = UDim2.new(1, 0, 0, 64), Font = BLACK_FONT, Text = title, TextColor3 = color, TextScaled = true }, {
 			make("UITextSizeConstraint", { MaxTextSize = 54 }),
-			make("UIStroke", { Color = DARK, Thickness = 4 }),
+			shadow(4),
 		}),
 		label({ Name = "About", Position = UDim2.fromOffset(0, 68), Size = UDim2.new(1, 0, 0, 34), Font = BLACK_FONT, Text = about, TextScaled = true }, {
 			make("UITextSizeConstraint", { MaxTextSize = 26 }),
@@ -415,7 +426,7 @@ end
 ---------------------------------------------------------------- МАГАЗИН
 
 local function buildShop()
-	local body = newWindow("shop", "🛒 МАГАЗИН", GREEN, 680, 520)
+	local body = newWindow("shop", "🛒 МАГАЗИН", GREEN, 700, 450)
 	local list = scroller(body, make("UIListLayout", { Padding = UDim.new(0, 10), SortOrder = Enum.SortOrder.LayoutOrder }))
 	local rows = {}
 	for _, gear in Config.Gear do
@@ -456,7 +467,7 @@ local function buildShop()
 				Position = UDim2.fromOffset(90, 36),
 				Size = UDim2.new(1, -250, 0, 44),
 				Text = gear.about,
-				TextSize = 15,
+				TextSize = 17,
 				TextColor3 = SOFT,
 				TextWrapped = true,
 				TextXAlignment = Enum.TextXAlignment.Left,
@@ -487,7 +498,7 @@ end
 -- Сколько ёлок нужной редкости (или реже) стоит на базе
 local function countTrees(rarityId)
 	local need, count = Config.RarityById[rarityId].order, 0
-	for _, model in World.myTrees() do
+	for _, model in World.myTrees("Slot") do
 		local tree = Config.TreeById[model:GetAttribute("TreeId")]
 		if Config.RarityById[tree.rarity].order >= need then
 			count += 1
@@ -518,14 +529,14 @@ local function progressBar(name, y)
 end
 
 local function buildRebirth()
-	local body = newWindow("rebirth", "⭐ ПЕРЕРОЖДЕНИЕ", PURPLE, 600, 500)
+	local body = newWindow("rebirth", "⭐ ПЕРЕРОЖДЕНИЕ", PURPLE, 620, 450)
 	local heading = label({ Name = "Heading", Size = UDim2.new(1, 0, 0, 30), Font = BLACK_FONT, Text = "", TextSize = 22 })
-	local moneyBar, setMoney = progressBar("MoneyBar", 40)
-	local treeBar, setTrees = progressBar("TreeBar", 88)
+	local moneyBar, setMoney = progressBar("MoneyBar", 36)
+	local treeBar, setTrees = progressBar("TreeBar", 82)
 	local rewards = label({
 		Name = "Rewards",
-		Position = UDim2.fromOffset(0, 140),
-		Size = UDim2.new(1, 0, 0, 128),
+		Position = UDim2.fromOffset(0, 130),
+		Size = UDim2.new(1, 0, 0, 108),
 		Text = "",
 		TextSize = 19,
 		LineHeight = 1.25,
@@ -533,10 +544,10 @@ local function buildRebirth()
 	})
 	local warning = label({
 		Name = "Warning",
-		Position = UDim2.fromOffset(0, 274),
-		Size = UDim2.new(1, 0, 0, 44),
+		Position = UDim2.fromOffset(0, 242),
+		Size = UDim2.new(1, 0, 0, 40),
 		Text = "Деньги и ёлки сбросятся. Предметы и коллекция останутся.",
-		TextSize = 16,
+		TextSize = 17,
 		TextWrapped = true,
 		TextColor3 = rgb(255, 170, 170),
 	})
@@ -614,13 +625,13 @@ local function treePicture(treeId)
 end
 
 local function buildCollection()
-	local body = newWindow("collection", "📖 КОЛЛЕКЦИЯ", ORANGE, 800, 540)
+	local body = newWindow("collection", "📖 КОЛЛЕКЦИЯ", ORANGE, 820, 450)
 	local summary = label({ Name = "Summary", Size = UDim2.new(1, 0, 0, 28), Text = "", TextSize = 18, TextColor3 = SOFT })
 	summary.Parent = body
 	local holder = frame({ Name = "Holder", Position = UDim2.fromOffset(0, 36), Size = UDim2.new(1, 0, 1, -36), Parent = body })
 	local list = scroller(holder, make("UIGridLayout", {
-		CellSize = UDim2.fromOffset(118, 142),
-		CellPadding = UDim2.fromOffset(8, 8),
+		CellSize = UDim2.fromOffset(145, 160),
+		CellPadding = UDim2.fromOffset(9, 9),
 		SortOrder = Enum.SortOrder.LayoutOrder,
 	}))
 	local cards = {}
@@ -632,12 +643,12 @@ local function buildCollection()
 			local picture = treePicture(tree.id)
 			local title = label({
 				Name = "Title",
-				Position = UDim2.new(0, 4, 1, -42),
-				Size = UDim2.new(1, -8, 0, 20),
+				Position = UDim2.new(0, 4, 1, -46),
+				Size = UDim2.new(1, -8, 0, 22),
 				Font = BLACK_FONT,
 				Text = "",
 				TextScaled = true,
-			}, { make("UITextSizeConstraint", { MaxTextSize = 14 }) })
+			}, { make("UITextSizeConstraint", { MaxTextSize = 17 }) })
 			frame({ Name = tree.id, LayoutOrder = tree.order, BackgroundColor3 = rgb(44, 57, 94), Parent = list }, {
 				round(14),
 				outline(rarity.color, 2),
@@ -645,10 +656,10 @@ local function buildCollection()
 				title,
 				label({
 					Name = "Income",
-					Position = UDim2.new(0, 4, 1, -22),
-					Size = UDim2.new(1, -8, 0, 18),
+					Position = UDim2.new(0, 4, 1, -25),
+					Size = UDim2.new(1, -8, 0, 20),
 					Text = `{Util.money(tree.income)}/с`,
-					TextSize = 14,
+					TextSize = 17,
 					TextColor3 = rarity.color,
 				}),
 			})
@@ -681,13 +692,13 @@ local RULES = {
 }
 
 local function buildHelp()
-	local body = newWindow("help", "❓ КАК ИГРАТЬ", BLUE, 680, 470)
+	local body = newWindow("help", "❓ КАК ИГРАТЬ", BLUE, 720, 450)
 	make("UIListLayout", { Padding = UDim.new(0, 8), SortOrder = Enum.SortOrder.LayoutOrder, Parent = body })
 	for i, rule in RULES do
 		label({
 			Name = "Rule" .. i,
 			LayoutOrder = i,
-			Size = UDim2.new(1, 0, 0, 54),
+			Size = UDim2.new(1, 0, 0, 52),
 			BackgroundColor3 = rgb(44, 57, 94),
 			BackgroundTransparency = 0,
 			Text = rule,
@@ -734,11 +745,12 @@ local hint = pill({
 	Size = UDim2.fromOffset(0, 44),
 	TextSize = 20,
 	TextColor3 = DARK,
-	BackgroundColor3 = WHITE,
+	BackgroundColor3 = YELLOW,
 	Text = "",
 	Visible = false,
 	Parent = screen,
 })
+outline(DARK, 3).Parent = hint
 autoScale(hint)
 
 local everCollected, everLocked = false, false
@@ -747,18 +759,31 @@ function Interface.collected()
 	everCollected = true
 end
 
+-- Что зажимать у ёлки. На русской раскладке это не E, а У: так же написано и на самой кнопке.
+local function promptKey()
+	if UserInputService.TouchEnabled and not UserInputService.KeyboardEnabled then
+		return "кнопку"
+	end
+	local key = UserInputService:GetStringForKeyCode(Enum.KeyCode.E)
+	return if key ~= "" then key else "E"
+end
+
 local function hintText()
-	local key = if UserInputService.TouchEnabled and not UserInputService.KeyboardEnabled then "кнопку" else "E"
+	local key = promptKey()
 	if not player:GetAttribute("Loaded") then
 		return "Загружаю твою базу…"
 	elseif player:GetAttribute("Carrying") then
 		return "😈 Беги домой по зелёной дорожке!"
+	elseif #World.myTrees("Carried") > 0 then
+		return "🍭 Возьми леденец, догони вора и ударь!"
 	elseif (player:GetAttribute("Rebirths") or 0) > 0 or (player:GetAttribute("Steals") or 0) > 0 then
 		return nil -- уже не новичок
 	end
-	local trees = #World.myTrees()
-	if trees == 0 then
-		return if money() < Config.StartMoney then "Ёлка скачет к тебе. Встречай её на базе!" else `🎄 Выйди к ленте, подойди к ёлке и зажми {key}`
+	local trees = #World.myTrees("Slot")
+	if trees == 0 and #World.myTrees("Walk") > 0 then
+		return "🎄 Ёлка скачет к тебе. Встречай её на базе!"
+	elseif trees == 0 then
+		return `🎄 Выйди к ленте, подойди к ёлке и зажми {key}`
 	elseif not everCollected then
 		return "💵 Наступи на зелёную плиту у своей ёлки"
 	elseif trees < 3 then
@@ -786,7 +811,7 @@ end
 
 local function updateIncome()
 	local income = 0
-	for _, model in World.myTrees() do
+	for _, model in World.myTrees("Slot") do
 		income += Config.incomeOf(model:GetAttribute("TreeId"), model:GetAttribute("Mutation"))
 	end
 	local multiplier = player:GetAttribute("Multiplier") or 1

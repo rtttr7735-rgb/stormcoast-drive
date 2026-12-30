@@ -58,9 +58,13 @@ end
 local function join(name, withClient, userId)
 	local player = Engine.addPlayer(name, withClient, userId)
 	check(Engine.waitUntil(function()
-		return player:GetAttribute("Loaded") and Engine.rootOf(player)
+		return player:GetAttribute("Loaded")
 	end, 10), `{name}: данные не загрузились`)
-	Engine.run(0.5)
+	check(Engine.waitUntil(function()
+		local root, base = Engine.rootOf(player), server.Bases.of(player)
+		return root and root:IsDescendantOf(Engine.workspace) and server.Bases.contains(base, root.Position, 0)
+	end, 10), `{name}: игрок не попал на свою базу`)
+	Engine.run(0.7)
 	return player
 end
 
@@ -144,6 +148,30 @@ scenario("запуск", function()
 	check(after >= 12 and after <= 24, `на ленте {after} ёлок, ждали 12–24`)
 	for _, model in treesInState("Belt") do
 		check(math.abs(model.PrimaryPart.Position.X) <= 153, "ёлка уехала за край ленты")
+	end
+end)
+
+scenario("появление", function()
+	-- внешность грузится то мгновенно, то долго: игрок всё равно должен оказаться дома с леденцом
+	for _, avatarTime in { 0, 0.05, 2.5 } do
+		Engine.avatarTime = avatarTime
+		if not server.Bases then
+			start()
+		end
+		local anna = join("Anna")
+		check(anna.Backpack:FindFirstChild("🍭 Леденец"), "нет леденца")
+		for _ = 1, 2 do
+			anna.Character.Humanoid.Health = 0
+			Engine.run(3.2 + avatarTime)
+			Engine.run(0.8)
+			local root = Engine.rootOf(anna)
+			check(root and server.Bases.contains(baseOf(anna), root.Position, 0), `после возрождения игрок не дома (внешность грузилась {avatarTime} с)`)
+			check(anna.Backpack:FindFirstChild("🍭 Леденец"), "после возрождения нет леденца")
+			equal(#anna.Backpack:GetChildren(), 1, "предметов в рюкзаке")
+			equal(anna.Character.Humanoid.WalkSpeed, Config.WalkSpeed, "скорость после возрождения")
+		end
+		Engine.removePlayer(anna)
+		Engine.run(2)
 	end
 end)
 
@@ -831,7 +859,9 @@ scenario("интерфейс", function()
 	check(not find(screen, "rebirth").Visible, "окно перерождения не закрылось")
 	check(find(screen, "Announcement/Title"), "нет поздравления")
 	Engine.run(6)
-	check(not screen:FindFirstChild("Announcement"), "объявление не исчезло")
+	-- за это время на ленту могла выехать редкая ёлка: у неё своё объявление
+	local left = screen:FindFirstChild("Announcement")
+	check(not left or not string.find(left.Title.Text, "ПЕРЕРОЖДЕНИЕ", 1, true), "объявление не исчезло")
 	equal(#find(screen, "Toasts"):GetChildren(), 2, "старые сообщения не исчезли (остаются UIListLayout и UIScale)")
 end)
 

@@ -89,6 +89,71 @@ function Export.world(container)
 	return { parts = parts, labels = labels, lights = lights }
 end
 
+local function udim2(value)
+	return { value.X.Scale, value.X.Offset, value.Y.Scale, value.Y.Offset }
+end
+
+-- Элемент интерфейса со всем, что нужно, чтобы нарисовать его в браузере
+local function guiNode(item)
+	local class = data(item).class
+	local isA = data(item).info.isA
+	local node = { class = class, name = item.Name, children = {} }
+	if isA.GuiObject then
+		node.visible = item.Visible
+		node.size, node.position = udim2(item.Size), udim2(item.Position)
+		node.anchor = { item.AnchorPoint.X, item.AnchorPoint.Y }
+		node.color, node.transparency = rgb(item.BackgroundColor3), round(item.BackgroundTransparency)
+		node.order, node.z = item.LayoutOrder, item.ZIndex
+		node.auto = item.AutomaticSize.Name
+		if isA.TextLabel or isA.TextButton then
+			node.text, node.textSize, node.scaled = item.Text, item.TextSize, item.TextScaled
+			node.textColor, node.textTransparency = rgb(item.TextColor3), item.TextTransparency
+			node.font, node.wrapped, node.lineHeight = item.Font.Name, item.TextWrapped, item.LineHeight
+			node.alignX, node.alignY = item.TextXAlignment.Name, item.TextYAlignment.Name
+		elseif isA.ViewportFrame then
+			local camera = item.CurrentCamera
+			local position, look = camera.CFrame.Position, camera.CFrame.LookVector
+			node.scene = Export.world(item)
+			node.scene.camera = { position.X, position.Y, position.Z }
+			node.scene.look = { look.X, look.Y, look.Z }
+			node.scene.fov = camera.FieldOfView
+			node.tint = rgb(item.ImageColor3)
+			return node
+		end
+	elseif class == "UICorner" then
+		node.radius = item.CornerRadius.Offset
+	elseif class == "UIStroke" then
+		node.color, node.thickness, node.border = rgb(item.Color), item.Thickness, item.ApplyStrokeMode.Name == "Border"
+	elseif class == "UIScale" then
+		node.scale = item.Scale
+	elseif class == "UITextSizeConstraint" then
+		node.max = item.MaxTextSize
+	elseif class == "UIPadding" then
+		node.padding = { item.PaddingLeft.Offset, item.PaddingRight.Offset, item.PaddingTop.Offset, item.PaddingBottom.Offset }
+	elseif class == "UIListLayout" then
+		node.gap, node.alignX = item.Padding.Offset, item.HorizontalAlignment.Name
+	elseif class == "UIGridLayout" then
+		node.cell, node.gap = udim2(item.CellSize), udim2(item.CellPadding)
+	elseif class ~= "ScreenGui" then
+		error(`Export.interface не умеет рисовать {class}`)
+	end
+	for _, child in item:GetChildren() do
+		table.insert(node.children, guiNode(child))
+	end
+	return node
+end
+
+-- Весь интерфейс игрока
+function Export.interface(player)
+	local screens = {}
+	for _, gui in player:FindFirstChild("PlayerGui"):GetChildren() do
+		if data(gui).class == "ScreenGui" and gui.Enabled then
+			table.insert(screens, guiNode(gui))
+		end
+	end
+	return screens
+end
+
 function Export.json(value)
 	return serde.encode("json", value)
 end

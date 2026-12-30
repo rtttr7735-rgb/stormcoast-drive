@@ -2,7 +2,7 @@
 	Строит карту: лента, базы, лес, фонари, большая ёлка.
 
 	В готовом файле игры карта уже построена и лежит в Workspace → Map, её можно
-	двигать и менять мышкой. Если удалить папку Map, при запуске она построится заново.
+	двигать и менять мышкой. Если удалить Map, при запуске она построится заново.
 
 	Остальным скриптам важны только имена деталей внутри Base1…Base8 (Floor, Gate,
 	Lasers, LockPad, Sign, Slots) и лента Belt. Украшения можно менять как угодно.
@@ -199,6 +199,7 @@ local function buildBase(parent, index, floorCFrame, color)
 	end
 
 	local halfWidth, halfDepth = BASE_WIDTH / 2, BASE_DEPTH / 2
+	local postX = GATE_WIDTH / 2 + 0.6 -- столбы ворот; в них упирается передняя стена
 	local walls = Instance.new("Folder")
 	walls.Name = "Walls"
 	walls.Parent = base
@@ -206,8 +207,8 @@ local function buildBase(parent, index, floorCFrame, color)
 	for _, side in { -1, 1 } do
 		logWall(walls, place(side * halfWidth, 0, 0) * CFrame.Angles(0, math.pi / 2, 0), BASE_DEPTH, 5)
 		-- передняя стена ниже, а сверху прозрачный лёд: ёлки видно с дороги
-		local length = (BASE_WIDTH - GATE_WIDTH) / 2
-		local center = place(side * (GATE_WIDTH + length) / 2, 0, -halfDepth)
+		local length = halfWidth - postX
+		local center = place(side * (postX + length / 2), 0, -halfDepth)
 		logWall(walls, center, length, 2)
 		local ice = decor(walls, Vector3.new(length, 5.6, 0.5), center * CFrame.new(0, 6.6, 0), rgb(170, 225, 255), Enum.Material.Glass)
 		ice.Transparency = 0.6
@@ -216,9 +217,9 @@ local function buildBase(parent, index, floorCFrame, color)
 	-- ворота: полосатые столбы-леденцы и вывеска
 	for _, side in { -1, 1 } do
 		for i = 0, 7 do
-			post(walls, 1.5, 2, place(side * (GATE_WIDTH / 2 + 0.6), 0.75 + i * 1.5, -halfDepth), if i % 2 == 0 then RED else WHITE)
+			post(walls, 1.5, 2.6, place(side * postX, 0.75 + i * 1.5, -halfDepth), if i % 2 == 0 then RED else WHITE)
 		end
-		ball(walls, 2.6, place(side * (GATE_WIDTH / 2 + 0.6), 13, -halfDepth).Position, color, Enum.Material.Neon)
+		ball(walls, 3, place(side * postX, 17.4, -halfDepth).Position, color, Enum.Material.Neon)
 	end
 	local sign = part(base, "Sign", Vector3.new(GATE_WIDTH + 4, 3.6, 0.7), place(0, 14, -halfDepth), DARK_WOOD, Enum.Material.WoodPlanks)
 	sign.CanCollide = false
@@ -227,7 +228,7 @@ local function buildBase(parent, index, floorCFrame, color)
 	decor(base, Vector3.new(GATE_WIDTH + 4.6, 0.6, 1.4), place(0, 16, -halfDepth), SNOW, Enum.Material.Snow)
 
 	-- лазеры закрытой базы (сервер включает и выключает их)
-	wall(base, "Gate", Vector3.new(GATE_WIDTH, 44, 0.8), place(0, 22, -halfDepth)).CanCollide = false
+	wall(base, "Gate", Vector3.new(postX * 2, 44, 0.8), place(0, 22, -halfDepth)).CanCollide = false
 	local lasers = Instance.new("Folder")
 	lasers.Name = "Lasers"
 	for i = 1, 6 do
@@ -414,8 +415,9 @@ function MapBuilder.build()
 		end
 	end
 
-	local map = Instance.new("Folder")
+	local map = Instance.new("Model")
 	map.Name = "Map"
+	map.ModelStreamingMode = Enum.ModelStreamingMode.Persistent -- карта у игрока всегда вся целиком
 
 	part(map, "Ground", Vector3.new(520, 8, 400), CFrame.new(0, -4.3, 0), SNOW, Enum.Material.Snow)
 	part(map, "Road", Vector3.new(BELT_LENGTH, 0.4, ROAD_HALF * 2), CFrame.new(0, -0.2, 0), rgb(214, 222, 234), Enum.Material.Snow)

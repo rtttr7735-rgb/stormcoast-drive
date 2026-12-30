@@ -60,10 +60,20 @@ local function onCharacter(player, character)
 			Stealing.giveBack(player)
 		end)
 	end
-	task.wait() -- сначала движок сам ставит персонажа на общую точку появления
-	Bases.bringHome(player)
+	-- персонаж попадает в мир не сразу: сначала грузится его внешность
+	while player.Character == character and not character:IsDescendantOf(workspace) do
+		task.wait()
+	end
 	Status.refresh(player)
 	Gear.giveTools(player)
+	-- движок ставит его на общую точку появления, а нам нужно, чтобы он оказался дома
+	for _ = 1, 6 do
+		task.wait(0.1)
+		local root, base = Util.body(player), Bases.of(player)
+		if root and base and not Bases.contains(base, root.Position, 0) then
+			Bases.bringHome(player)
+		end
+	end
 end
 
 -- Сколько ёлки заработали, пока игрока не было

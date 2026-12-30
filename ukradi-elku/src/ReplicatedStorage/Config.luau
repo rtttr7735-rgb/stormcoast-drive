@@ -232,16 +232,16 @@ Config.Bots = {
 }
 
 ---------------------------------------------------------------- ЗВУКИ
--- Встроенные звуки Roblox. Свои вставляй так: "rbxassetid://НОМЕР"
+-- Здесь встроенные звуки Roblox. Свои вставляй так: click = "rbxassetid://НОМЕР"
 
 Config.Sounds = {
-	click = "rbxasset://sounds/clickfast.wav",
-	money = "rbxasset://sounds/electronicpingshort.wav",
-	buy = "rbxasset://sounds/switch.wav",
-	good = "rbxasset://sounds/victory.wav",
-	bad = "rbxasset://sounds/uuhhh.mp3",
-	hit = "rbxasset://sounds/swordslash.wav",
-	alarm = "rbxasset://sounds/bass.wav",
+	click = "rbxasset://sounds/clickfast",
+	money = "rbxasset://sounds/electronicpingshort",
+	buy = "rbxasset://sounds/switch",
+	good = "rbxasset://sounds/victory",
+	bad = "rbxasset://sounds/uuhhh",
+	hit = "rbxasset://sounds/swordslash",
+	alarm = "rbxasset://sounds/bass",
 }
 
 ---------------------------------------------------------------- ПОИСК ПО ID (не меняй)

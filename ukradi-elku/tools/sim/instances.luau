@@ -79,6 +79,15 @@ Instances.Signal = Signal
 
 local classCache = {}
 
+-- Чего нет в базе Lune
+local MISSING_DEFAULTS = {
+	AutomaticSize = roblox.Enum.AutomaticSize.None,
+	CornerRadius = roblox.UDim.new(0, 8),
+	Face = roblox.Enum.NormalId.Front,
+	HorizontalAlignment = roblox.Enum.HorizontalAlignment.Left,
+	Material = roblox.Enum.Material.Plastic,
+}
+
 local function classInfo(className)
 	local cached = classCache[className]
 	if cached then
@@ -394,6 +403,9 @@ InstanceMeta.__index = function(self, key)
 		local value = d.props[key]
 		if value == nil and property.type ~= "Ref" then
 			value = info.defaults[key]
+			if value == nil then
+				value = MISSING_DEFAULTS[key]
+			end
 			if value == nil then
 				error(`Симулятор не знает значение по умолчанию для {d.class}.{key}`, 2)
 			end

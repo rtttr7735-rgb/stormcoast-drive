@@ -21,6 +21,7 @@ local Engine = {
 	epoch = 1798588800, -- 30 декабря 2026
 	deferred = true, -- режим сигналов: true — Deferred, false — Immediate
 	latency = 0.05, -- задержка сети для RemoteEvent
+	avatarTime = 0.3, -- сколько грузится внешность персонажа при появлении
 	dataStoreMode = "ok", -- ok | unpublished | noapi | flaky
 	dataStore = {}, -- содержимое DataStore: [имя][ключ] = json
 	studio = false,
@@ -755,12 +756,13 @@ function loadCharacter(player)
 
 	local character = buildCharacter(player)
 	data(player).props.Character = character
-	character.Parent = workspace
 	Instances.changed(player, "Character")
 	Instances.fire(player, "CharacterAdded", character)
-	-- на точку спавна движок ставит персонажа уже после события CharacterAdded
-	taskLibrary.defer(function()
+	-- Порядок из документации LoadCharacterAsync: сначала CharacterAdded, потом грузится
+	-- внешность, и только затем персонаж попадает в Workspace и на точку появления
+	taskLibrary.delay(Engine.avatarTime, function()
 		if not data(character).destroyed then
+			character.Parent = workspace
 			character:PivotTo(spawnPoint())
 		end
 	end)
@@ -1338,6 +1340,21 @@ Instances.getters("UserInputService", {
 	end,
 	GamepadEnabled = function()
 		return false
+	end,
+})
+Instances.methods("UserInputService", {
+	GetStringForKeyCode = function(_, key)
+		return key.Name
+	end,
+})
+Instances.methods("ContentProvider", {
+	PreloadAsync = function(_, list, callback)
+		taskLibrary.wait(0.1)
+		for _, item in list do
+			-- в «этой версии Roblox» встроенные звуки лежат файлами .wav
+			local found = not string.find(item.SoundId, "^rbxasset://") or string.find(item.SoundId, "%.wav$")
+			callback(item.SoundId, if found then roblox.Enum.AssetFetchStatus.Success else roblox.Enum.AssetFetchStatus.Failure)
+		end
 	end,
 })
 Instances.methods("Sound", { Play = function() end, Stop = function() end })
