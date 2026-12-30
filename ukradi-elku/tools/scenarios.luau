@@ -760,6 +760,191 @@ scenario("закрытие сервера", function()
 	check(string.find(Engine.dataStore.UkradiElku1.player_901, "robot"), "ёлка не сохранилась")
 end)
 
+---------------------------------------------------------------- ЭКРАН ИГРОКА
+
+local function find(parent, path)
+	local current = parent
+	for name in string.gmatch(path, "[^/]+") do
+		local child = current:FindFirstChild(name)
+		check(child, `в {current:GetFullName()} нет «{name}»`)
+		current = child
+	end
+	return current
+end
+
+scenario("интерфейс", function()
+	start()
+	noBots()
+	local anna = join("Anna", true)
+	local screen = find(anna, "PlayerGui/Interface")
+	Engine.run(1)
+	equal(find(screen, "Side/MoneyCard/Money").Text, "$100", "деньги на экране")
+	check(find(screen, "Top/Lock").Visible, "не видно, закрыта ли база")
+	check(string.find(find(screen, "Top/Lock").Text, "закрыта: 0:5", 1, true), "таймер базы: " .. find(screen, "Top/Lock").Text)
+	check(find(screen, "Hint").Visible, "нет подсказки новичку")
+
+	-- все окна открываются и закрываются
+	for caption, name in { ["Магазин"] = "shop", ["Перерождение"] = "rebirth", ["Коллекция"] = "collection", ["Помощь"] = "help" } do
+		Engine.click(find(screen, "Side/" .. caption))
+		Engine.run(0.5)
+		check(find(screen, name).Visible, `окно {name} не открылось`)
+		Engine.click(find(screen, name .. "/Close"))
+		check(not find(screen, name).Visible, `окно {name} не закрылось`)
+	end
+	-- второе нажатие на ту же кнопку закрывает окно, другая кнопка переключает
+	Engine.click(find(screen, "Side/Магазин"))
+	Engine.click(find(screen, "Side/Помощь"))
+	check(find(screen, "help").Visible and not find(screen, "shop").Visible, "открыты два окна сразу")
+	Engine.click(find(screen, "Side/Помощь"))
+	check(not find(screen, "help").Visible, "окно не закрылось той же кнопкой")
+
+	-- покупка в магазине
+	as(server.PlayerData.give, anna, 3000)
+	Engine.click(find(screen, "Side/Магазин"))
+	Engine.run(0.5)
+	local buy = find(screen, "shop/Body/List/snowball/Buy")
+	equal(buy.Text, "$2.5K", "цена снежка")
+	Engine.click(buy)
+	Engine.run(0.7)
+	equal(buy.Text, "Куплено", "кнопка после покупки")
+	check(anna.Backpack:FindFirstChild("❄️ Снежок"), "купленного предмета нет в рюкзаке")
+	Engine.click(find(screen, "shop/Close"))
+
+	-- коллекция показывает найденное
+	as(server.PlayerData.discover, anna, "pirat")
+	Engine.click(find(screen, "Side/Коллекция"))
+	Engine.run(0.5)
+	equal(find(screen, "collection/Body/Holder/List/pirat/Title").Text, "Ёлка-Пират", "открытая ёлка")
+	equal(find(screen, "collection/Body/Holder/List/robot/Title").Text, "???", "неоткрытая ёлка")
+	Engine.click(find(screen, "collection/Close"))
+
+	-- перерождение кнопкой
+	put(anna, 1, "pirat")
+	as(server.PlayerData.give, anna, Config.Rebirths[1].cost)
+	Engine.run(0.5)
+	check(find(screen, "Side/Перерождение/Badge").Visible, "нет значка доступного перерождения")
+	Engine.click(find(screen, "Side/Перерождение"))
+	Engine.run(0.5)
+	Engine.click(find(screen, "rebirth/Body/Go"))
+	Engine.run(1)
+	equal(anna:GetAttribute("Rebirths"), 1, "перерождение кнопкой")
+	check(not find(screen, "rebirth").Visible, "окно перерождения не закрылось")
+	check(find(screen, "Announcement/Title"), "нет поздравления")
+	Engine.run(6)
+	check(not screen:FindFirstChild("Announcement"), "объявление не исчезло")
+	equal(#find(screen, "Toasts"):GetChildren(), 2, "старые сообщения не исчезли (остаются UIListLayout и UIScale)")
+end)
+
+scenario("мир у игрока", function()
+	start()
+	noBots()
+	local anna, boris = join("Anna", true), join("Boris")
+	local base = baseOf(anna)
+	-- ёлка скачет по пути, а потом стоит на месте
+	local model = as(server.Conveyor.spawn, "pirat", "rainbow", 120)
+	Engine.run(1)
+	local expected = server.Trees.position(model)
+	near((model.PrimaryPart.Position - expected).Magnitude, 0.3, 0.7, "ёлка на ленте не там, где считает сервер")
+	as(server.PlayerData.give, anna, 1e6)
+	Engine.teleport(anna, server.Trees.position(model) + Vector3.new(0, 0, 8))
+	check(Engine.usePrompt(anna, promptOf(model)), "кнопка покупки")
+	check(Engine.waitUntil(function()
+		return base.slots[1].state == "idle"
+	end, 30), "ёлка не дошла")
+	Engine.run(2)
+	local slot = base.slots[1]
+	near((slot.model.PrimaryPart.Position - server.Bases.slotCFrame(slot).Position).Magnitude, 0.12, 0.2, "ёлка уплыла со своего места")
+	equal(promptOf(slot.model).ActionText, "Продать за $9K", "кнопка у своей ёлки")
+	-- деньги на плите и сбор
+	check(string.find(slot.pad.Info.Text.Text, "^%$"), "нет денег на плите: " .. slot.pad.Info.Text.Text)
+	local before = money(anna)
+	Engine.teleport(anna, front(slot))
+	Engine.run(1)
+	check(money(anna) > before, "деньги не собрались")
+	-- ворота закрытой базы хозяйку пропускают
+	as(server.Bases.lock, base, 30)
+	Engine.run(0.5)
+	check(not base.gate.CanCollide, "хозяйку не пускают её ворота")
+	check(string.find(base.gate.LockTimer.Text.Text, "🔒 0:", 1, true), "нет таймера на воротах")
+
+	-- кража: дорожка домой, чужие кнопки выключены
+	local theirs = put(boris, 1, "didzhey")
+	unlock(boris)
+	check(grab(anna, baseOf(boris), theirs), "кража")
+	Engine.run(0.3)
+	check(Engine.rootOf(anna):FindFirstChildOfClass("Beam"), "нет дорожки домой")
+	check(not Engine.service("ProximityPromptService").Enabled, "кнопки мешают нести ёлку")
+	check(treesInState("Carried")[1]:FindFirstChildOfClass("Highlight"), "ёлка в руках не подсвечена")
+	runHome(anna)
+	equal(anna:GetAttribute("Steals"), 1, "кража засчитана")
+	Engine.run(0.5)
+	check(not Engine.rootOf(anna):FindFirstChildOfClass("Beam"), "дорожка осталась после кражи")
+	check(Engine.service("ProximityPromptService").Enabled, "кнопки не включились обратно")
+
+	-- тревога, удар и снежок
+	unlock(anna)
+	check(grab(boris, base, slot), "кража у игрока с экраном")
+	Engine.run(0.3)
+	check(string.find(find(anna, "PlayerGui/Interface/Announcement/Title").Text, "КРАДУТ", 1, true), "нет тревоги")
+	as(server.Combat.knock, anna, Vector3.zero, 45, 1.6)
+	Engine.run(0.3)
+	check(anna.Character.Humanoid.PlatformStand, "удар не сбил с ног")
+	Engine.run(2)
+	check(not anna.Character.Humanoid.PlatformStand, "игрок не встал после удара")
+	as(function()
+		server.Net.sendAll("snowball", Vector3.new(0, 4, 0), Engine.rootOf(boris), 0.5)
+		server.Net.sendAll("snowball", Vector3.new(0, 4, 0), Vector3.new(9, 4, 0), 0.5)
+	end)
+	Engine.run(0.3)
+	check(Engine.workspace:FindFirstChild("Snowball"), "снежок не виден")
+	Engine.run(1)
+	check(not Engine.workspace:FindFirstChild("Snowball"), "снежок завис в воздухе")
+
+	-- события меняют погоду и возвращают её обратно
+	local clock = Engine.service("Lighting").ClockTime
+	for _, event in Config.Events.List do
+		as(server.Events.start, event.id)
+		Engine.run(5)
+		check(find(anna, "PlayerGui/Interface/Top/Event").Visible, "нет плашки события")
+		Engine.run(Config.Events.Time, 0.1)
+		check(not find(anna, "PlayerGui/Interface/Top/Event").Visible, "плашка события осталась")
+		Engine.run(4)
+		near(Engine.service("Lighting").ClockTime, clock, 0.01, "время суток после события")
+	end
+	check(not Engine.workspace:FindFirstChild("Burst"), "вспышки не убираются")
+end)
+
+scenario("экран: возвращение и загрузка", function()
+	start()
+	local anna = join("Anna", true, 5)
+	put(anna, 1, "robot")
+	Engine.run(1)
+	Engine.removePlayer(anna)
+	Engine.run(1)
+	Engine.epoch += 7200
+	anna = join("Anna", true, 5)
+	Engine.run(1)
+	local screen = find(anna, "PlayerGui/Interface")
+	check(find(screen, "offline").Visible, "нет окна «пока тебя не было»")
+	check(string.find(find(screen, "offline/Body/Amount").Text, "%$39%.%dM"), "сумма: " .. find(screen, "offline/Body/Amount").Text)
+	Engine.click(find(screen, "offline/Body/Ok"))
+	check(not find(screen, "offline").Visible, "окно не закрылось")
+	-- телефон: подсказка без буквы E, окна помещаются на экран
+	Engine.removePlayer(anna)
+	Engine.touch = true
+	Engine.viewport = roblox.Vector2.new(740, 360)
+	local boris = join("Boris", true)
+	Engine.run(1)
+	local hint = find(boris, "PlayerGui/Interface/Hint").Text
+	check(string.find(hint, "зажми кнопку", 1, true), "подсказка для телефона: " .. hint)
+	screen = find(boris, "PlayerGui/Interface")
+	for _, name in { "shop", "rebirth", "collection", "help", "offline" } do
+		local window = find(screen, name)
+		local scale = window:FindFirstChildOfClass("UIScale").Scale
+		check(window.Size.X.Offset * scale <= 740 and window.Size.Y.Offset * scale <= 304, `окно {name} не помещается на телефон`)
+	end
+end)
+
 scenario("долгая игра", function()
 	-- полчаса с тремя игроками, которые то выходят, то заходят
 	start()
