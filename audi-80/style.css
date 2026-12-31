@@ -1,0 +1,59 @@
+@font-face { font-family: "Audi 80 title"; src: url(fonts/title.woff2) format("woff2"); font-weight: 500 800; font-display: swap; }
+@font-face { font-family: "Audi 80 text"; src: url(fonts/text-latin.woff2) format("woff2"); font-weight: 400 700; font-display: swap; unicode-range: U+0020-007E, U+00A0-00FF, U+2010-203A, U+2212; }
+@font-face { font-family: "Audi 80 text"; src: url(fonts/text-cyrillic.woff2) format("woff2"); font-weight: 400 700; font-display: swap; unicode-range: U+0400-045F, U+2116; }
+
+/* one fixed studio in both themes: the light belongs to the scene */
+:root { color-scheme: light; --ink: #17181a; --soft: #4a4a48; --key: #1d1e20; --key-ink: #ecebe7; --led: #ff4020; --wall: #cfcdc8; --edge: max(16px, env(safe-area-inset-left, 0px)); }
+* { box-sizing: border-box; min-width: 0; margin: 0; }
+html, body { height: 100%; }
+body { background: var(--wall); color: var(--ink); font: 16px/1.5 "Audi 80 text", system-ui, "Segoe UI", Roboto, sans-serif; overflow: hidden; overscroll-behavior: none; }
+[hidden] { display: none !important; }
+
+canvas { position: fixed; inset: 0; width: 100%; height: 100%; display: block; touch-action: none; cursor: grab; opacity: 0; transition: opacity .35s; outline: none; }
+canvas.on { opacity: 1; }
+canvas:active { cursor: grabbing; }
+canvas:focus-visible { box-shadow: inset 0 0 0 3px var(--ink); }
+
+header { position: fixed; top: max(18px, env(safe-area-inset-top, 0px)); left: clamp(16px, 3vw, 40px); max-width: min(420px, calc(100vw - 96px)); pointer-events: none; }
+h1 { font: 700 clamp(32px, 4.4vw, 52px)/1.05 "Audi 80 title", "Arial Black", system-ui, sans-serif; letter-spacing: -.01em; }
+header > p { margin-top: 4px; }
+details { pointer-events: auto; width: fit-content; max-width: 100%; }
+summary { display: inline-flex; align-items: center; min-height: 44px; cursor: pointer; color: var(--soft); text-decoration: underline; text-underline-offset: 4px; text-decoration-thickness: 1px; list-style: none; }
+summary::-webkit-details-marker { display: none; }
+details div { background: #f3f2ee; padding: 14px 16px; border-radius: 6px; font-size: 15px; }
+details div p + p { margin-top: 8px; }
+
+#load { position: fixed; left: 50%; top: 50%; width: min(300px, 80vw); transform: translate(-50%, -50%); text-align: center; }
+#bar { height: 4px; margin-top: 12px; background: #b3b1ab; border-radius: 2px; overflow: hidden; }
+#fill { display: block; height: 100%; width: 0; background: var(--ink); }
+#retry { margin-top: 14px; min-height: 44px; padding: 0 18px; border: 0; border-radius: 6px; background: var(--key); color: var(--key-ink); font: inherit; cursor: pointer; }
+
+/* switches in the manner of the centre console: dark keys, a small red lamp when on */
+.key { position: relative; min-width: 44px; min-height: 46px; padding: 4px 14px 0; border: 0; background: var(--key); color: var(--key-ink); font: 500 15px/1 "Audi 80 text", system-ui, "Segoe UI", Roboto, sans-serif; cursor: pointer; }
+.key::before { content: ""; position: absolute; left: 50%; top: 7px; width: 14px; height: 3px; margin-left: -7px; border-radius: 1px; background: #45464a; }
+.key[aria-pressed=true]::before { background: var(--led); }
+.key:hover { background: #2b2c2f; }
+.key:active { background: #0f1011; }
+.key svg { display: block; width: 24px; height: 24px; margin: 6px auto 0; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
+button:focus-visible, summary:focus-visible { outline: 3px solid var(--ink); outline-offset: 2px; }
+
+#tools { position: fixed; top: max(18px, env(safe-area-inset-top, 0px)); right: clamp(16px, 3vw, 40px); display: grid; gap: 2px; border-radius: 7px; overflow: clip; }
+#tools .key { width: 48px; min-height: 48px; padding: 0; }
+
+#panel { position: fixed; left: 0; right: 0; bottom: 0; padding: 0 var(--edge) max(18px, env(safe-area-inset-bottom, 0px)); display: flex; flex-wrap: wrap; justify-content: center; align-items: center; gap: 12px 28px; pointer-events: none; }
+#views { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 2px; border-radius: 7px; overflow: clip; pointer-events: auto; width: min(400px, 100%); }
+#paints { display: flex; pointer-events: auto; padding: 0 6px; border-radius: 7px; background: var(--key); }
+#paints button { width: 48px; height: 46px; padding: 0; border: 0; background: none; display: grid; place-items: center; cursor: pointer; border-radius: 6px; }
+#paints i { width: 34px; height: 24px; border-radius: 4px; background: var(--c); box-shadow: inset 0 9px 7px -5px rgb(255 255 255 / .38), inset 0 0 0 1px rgb(255 255 255 / .20); }
+#paints [aria-pressed=true] i { outline: 2px solid var(--key-ink); outline-offset: 3px; }
+#paints button:focus-visible { outline-color: var(--led); outline-offset: -2px; }
+
+#tip { position: fixed; left: 50%; bottom: 150px; transform: translateX(-50%); width: max-content; max-width: calc(100vw - 32px); padding: 7px 14px; border-radius: 6px; background: #f3f2ee; text-align: center; color: var(--ink); font-size: 15px; pointer-events: none; transition: opacity .4s; }
+#tip.off { opacity: 0; }
+.inside header { visibility: hidden; }
+.stop { position: fixed; inset: 40% 16px auto; text-align: center; }
+
+@media (min-width: 900px) { #tip { bottom: 92px; } }
+@media (max-width: 480px) { .key { padding-inline: 6px; } #paints { width: 100%; max-width: 400px; justify-content: space-between; } }
+@media (max-height: 460px) { #tip, #about, header > p { display: none; } #panel { padding-bottom: 8px; } }
+@media (prefers-reduced-motion: reduce) { * { transition: none !important; } }

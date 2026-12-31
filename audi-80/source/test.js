@@ -1,0 +1,133 @@
+// Checks of the page in a real browser: node test.js [group ...]
+// Needs Playwright with Chromium. Without a graphics card one run takes about half a minute.
+const { chromium } = require('playwright'), http = require('http'), fs = require('fs'), path = require('path');
+const ROOT = process.env.ROOT || path.join(__dirname, '..');
+const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.json': 'application/json', '.glb': 'model/gltf-binary', '.png': 'image/png', '.woff2': 'font/woff2' };
+const chosen = process.argv.slice(2);
+let bad = 0, browser, address;
+const ok = (name, good, note = '') => { console.log((good ? 'ok   ' : 'FAIL ') + name, note); if (!good) bad++; };
+
+// a plain file server; with the header x-slow the car comes in small pieces
+const server = http.createServer((q, r) => {
+  let u = decodeURIComponent(q.url.split('?')[0]); if (u.endsWith('/')) u += 'index.html';
+  fs.readFile(path.join(ROOT, u), (e, b) => {
+    r.writeHead(e ? 404 : 200, { 'content-type': TYPES[path.extname(u)] || 'application/octet-stream' });
+    if (e || !q.headers['x-slow'] || !u.endsWith('.glb')) return r.end(e ? '' : b);
+    let i = 0; const step = Math.ceil(b.length / 40), t = setInterval(() => { if (i >= b.length || r.destroyed) { clearInterval(t); r.end(); } else r.write(b.subarray(i, i += step)); }, 150);
+  });
+});
+
+async function open(options = {}, before) {
+  const c = await browser.newContext({ viewport: { width: 360, height: 320 }, reducedMotion: 'reduce', ...options }), p = await c.newPage();
+  p.errs = []; p.on('pageerror', e => p.errs.push(e.message));
+  if (before) await before(p);
+  await p.goto(address); return p;
+}
+const ready = p => p.waitForFunction('window.viewer', null, { timeout: 30000 });
+const wait = (p, ms) => p.waitForTimeout(ms);
+const pressed = async (p, id) => await p.getAttribute(id, 'aria-pressed') === 'true';
+const clean = (p, group) => ok(`no page errors (${group})`, !p.errs.length, p.errs.join('|'));
+const cam = p => p.evaluate(() => {
+  const c = viewer.camera.position, t = viewer.orbit.target;
+  return { c: c.toArray(), d: c.distanceTo(t), az: Math.atan2(c.x - t.x, c.z - t.z) * 57.2958, fov: viewer.camera.fov, outside: Math.max(Math.abs(c.x) - 2.245, Math.abs(c.z) - .93, c.y - 1.406) };
+});
+const turned = (a, b) => `${a.az.toFixed(0)} -> ${b.az.toFixed(0)}`;
+async function drag(p, from, to) { await p.mouse.move(...from); await p.mouse.down(); await p.mouse.move(...to, { steps: 5 }); await p.mouse.up(); await wait(p, 900); }
+
+const groups = {
+  async mouse() {
+    const p = await open(); await ready(p);
+    const a = await cam(p); await drag(p, [180, 150], [255, 150]); const b = await cam(p);
+    ok('drag turns the car', Math.abs(b.az - a.az) > 15, turned(a, b)); ok('drag keeps the distance', Math.abs(b.d - a.d) < .3);
+    await p.mouse.move(112, 165); for (let i = 0; i < 25; i++) { await p.mouse.wheel(0, -240); await wait(p, 30); }
+    await wait(p, 900); const near = await cam(p);
+    ok('wheel zooms in', near.d < b.d * .7, `${b.d.toFixed(2)} -> ${near.d.toFixed(2)}`); ok('camera stays outside the body', near.outside > .2, near.outside.toFixed(2));
+    for (let i = 0; i < 60; i++) await p.mouse.wheel(0, 400);
+    await wait(p, 1200); const far = await cam(p); ok('zoom out is limited', far.d < 40 && far.d > near.d, far.d.toFixed(1));
+    await drag(p, [180, 150], [180, -150]); const low = await cam(p); ok('camera stays above the floor', low.c[1] > .1, low.c[1].toFixed(2));
+    clean(p, 'mouse');
+  },
+  async keys() {
+    const p = await open(); await ready(p); await p.focus('#view');
+    const a = await cam(p); await p.keyboard.press('ArrowRight'); await p.keyboard.press('ArrowRight'); await wait(p, 400);
+    const b = await cam(p); ok('arrow keys turn', Math.abs(b.az - a.az) > 8, turned(a, b));
+    await p.keyboard.press('+'); await p.keyboard.press('+'); await wait(p, 400); ok('plus zooms', (await cam(p)).d < b.d * .95);
+    for (const v of ['front', 'side', 'rear', 'cabin', 'side']) {
+      await p.click('#view-' + v); await wait(p, 700); const c = await cam(p);
+      ok('view ' + v, await pressed(p, '#view-' + v), `az ${c.az.toFixed(0)} d ${c.d.toFixed(2)} fov ${c.fov.toFixed(0)}`);
+    }
+    await p.click('#lights'); ok('lights key', await pressed(p, '#lights')); await p.click('#paint-blue'); ok('paint key', await pressed(p, '#paint-blue'));
+    await p.reload(); await ready(p); ok('paint is remembered', await pressed(p, '#paint-blue')); clean(p, 'keys');
+  },
+  async motion() {
+    // the state is noted at the very moment the page is ready: a crawling machine may stop the turn a few frames later
+    const p = await open({ reducedMotion: 'no-preference' }, p => p.addInitScript(() => {
+      let v; Object.defineProperty(window, 'viewer', { get: () => v, set: x => { v = x; window.atStart = { spin: document.getElementById('spin').getAttribute('aria-pressed'), az: Math.atan2(x.camera.position.x, x.camera.position.z) * 57.2958 }; } });
+    }));
+    await ready(p); const a = await p.evaluate(() => window.atStart); ok('slow turn is on at start', a.spin === 'true');
+    await wait(p, 2000); const b = await cam(p); ok('car turns by itself', Math.abs(b.az - a.az) > 1, `${a.az.toFixed(1)} -> ${b.az.toFixed(1)}`);
+    await p.click('#view-rear'); await wait(p, 4500); const r = await cam(p); ok('animated move arrives', Math.abs(r.az - 74) < .2, r.az.toFixed(1)); ok('turn stops after a click', !await pressed(p, '#spin'));
+    await p.click('#view-cabin'); await wait(p, 2500); const c = await cam(p); ok('cabin with fade', c.fov > 55 && await p.evaluate(() => document.getElementById('view').classList.contains('on')));
+    await drag(p, [180, 150], [90, 150]); const e = await cam(p); ok('look round in the cabin', Math.abs(e.az - c.az) > 5 && Math.hypot(e.c[0] - c.c[0], e.c[2] - c.c[2]) < .35, turned(c, e));
+    await p.click('#spin'); await wait(p, 1500); ok('turning leaves the cabin', (await cam(p)).d > 3); clean(p, 'motion');
+  },
+  async failures() {
+    const text = p => p.textContent('#loadtext');
+    let p = await open({}, p => p.route('**/audi-80.*', r => r.fulfill({ status: 404 }))); await wait(p, 3000);
+    ok('missing model is explained', (await text(p)).includes('Не удалось загрузить машину') && await p.isVisible('#retry')); await p.context().close();
+    p = await open({ extraHTTPHeaders: { 'x-slow': '1' } }, p => p.addInitScript(() => { const g = HTMLCanvasElement.prototype.getContext; HTMLCanvasElement.prototype.getContext = function (t, ...a) { return /webgl/.test(t) ? null : g.call(this, t, ...a); }; }));
+    await wait(p, 4000); ok('no WebGL is explained', (await text(p)).includes('WebGL'), await text(p)); await p.context().close();
+    p = await open({ extraHTTPHeaders: { 'x-slow': '1' } }); await wait(p, 2500); const half = await text(p); ok('progress is shown on a slow line', /Загружаю машину: \d,\d из \d,\d МБ/.test(half), half);
+    await ready(p); ok('car appears after a slow load', await p.isHidden('#load')); await p.context().close();
+    const glb = fs.readFileSync(path.join(ROOT, 'audi-80.glb')), rows = []; for (let i = 0; i < glb.length; i += 48 * 1024) rows.push(glb.subarray(i, i + 48 * 1024).toString('base64'));
+    for (const [name, answer] of [['refused', { status: 403 }], ['replaced by a page', { contentType: 'text/html', body: '<!DOCTYPE html><p>no' }]]) {
+      p = await open({}, async p => { await p.route('**/audi-80.glb', r => r.fulfill(answer)); await p.route('**/audi-80.json', r => r.fulfill({ contentType: 'application/json', body: JSON.stringify(rows) })); });
+      await ready(p); ok(`glb ${name}: the car comes as text`, await p.evaluate(() => viewer.renderer.info.render.triangles > 2e5)); await p.context().close();
+    }
+  },
+  async layout() {
+    for (const width of [360, 400, 720]) {
+      const p = await open({ viewport: { width, height: 740 } }); await ready(p); await p.click('summary');
+      const s = await p.evaluate(() => [document.documentElement.scrollWidth <= innerWidth, [...document.querySelectorAll('button:not([hidden])')].filter(b => b.offsetParent).map(b => [b.id, b.getBoundingClientRect()]).filter(([, r]) => r.width < 44 || r.height < 44 || r.right > innerWidth + .5 || r.left < -.5).map(([id]) => id)]);
+      ok('no sideways scroll at ' + width, s[0]); ok('keys are large enough at ' + width, !s[1].length, s[1].join()); clean(p, 'layout ' + width); await p.context().close();
+    }
+  },
+  async touch() {
+    const p = await open({ viewport: { width: 360, height: 640 }, hasTouch: true, isMobile: true }); await ready(p);
+    const cdp = await p.context().newCDPSession(p), touch = (type, ...q) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints: q.map(([x, y], id) => ({ x, y, id })) });
+    const pinch = async () => { await touch('touchStart', [170, 300], [190, 300]); for (let d = 20; d <= 150; d += 26) await touch('touchMove', [180 - d, 300], [180 + d, 300]); await touch('touchEnd'); };
+    ok('no turning by itself on touch', !await pressed(p, '#spin')); ok('tip for fingers, in one line', (await p.textContent('#tip')).includes('пальцем') && (await p.locator('#tip').boundingBox()).height < 44);
+    const a = await cam(p); await touch('touchStart', [120, 300]); for (let x = 130; x <= 230; x += 20) await touch('touchMove', [x, 300]); await touch('touchEnd'); await wait(p, 900);
+    const b = await cam(p); ok('one finger turns', Math.abs(b.az - a.az) > 10, turned(a, b));
+    await pinch(); await wait(p, 900); const z = await cam(p); ok('two fingers zoom in', z.d < b.d * .8, `${b.d.toFixed(2)} -> ${z.d.toFixed(2)}`);
+    for (let i = 0; i < 3; i++) await pinch(); await wait(p, 900); const c = await cam(p); ok('pinch stops outside the body', c.outside > .2, c.outside.toFixed(2));
+    ok('page did not zoom or scroll', await p.evaluate(() => visualViewport.scale === 1 && scrollX === 0 && scrollY === 0));
+    await p.tap('#view-cabin'); await wait(p, 900); ok('cabin by tap', (await cam(p)).fov > 55); clean(p, 'touch');
+  },
+  async framing() {
+    for (const [width, height] of [[390, 844], [844, 390], [720, 900], [1280, 800]]) {
+      const p = await open({ viewport: { width, height } }); await ready(p);
+      for (const v of ['start', 'front', 'side', 'rear']) {
+        if (v !== 'start') await p.click('#view-' + v); await wait(p, 450);
+        const b = await p.evaluate(() => {      // the car's outline on the screen
+          const c = viewer.camera; c.updateMatrixWorld(); const q = viewer.hull.map(h => viewer.orbit.target.clone().fromArray(h).project(c)), xs = q.map(v => v.x), ys = q.map(v => v.y), panel = document.getElementById('panel').getBoundingClientRect().top;
+          return { left: (1 + Math.min(...xs)) / 2 * innerWidth, right: (1 - Math.max(...xs)) / 2 * innerWidth, top: (1 - Math.max(...ys)) / 2 * innerHeight, keys: panel - (1 - Math.min(...ys)) / 2 * innerHeight };
+        });
+        ok(`${width}x${height} ${v}: car in the middle, above the keys`, Math.abs(b.left - b.right) < 3 && b.left > 4 && b.top > 0 && b.keys > -14, Object.entries(b).map(([k, n]) => `${k} ${n.toFixed(0)}`).join(', '));
+      }
+      clean(p, 'framing ' + width); await p.context().close();
+    }
+  },
+  async slow() {      // three frames a second, as without a graphics card
+    const p = await open({ reducedMotion: 'no-preference', deviceScaleFactor: 2 }, p => p.addInitScript(() => { window.requestAnimationFrame = f => setTimeout(() => f(performance.now()), 320); }));
+    await ready(p); await wait(p, 4500); const r = await p.evaluate(() => viewer.ratio); ok('fewer pixels, and the turn stops', r <= .61 && !await pressed(p, '#spin'), 'ratio ' + r);
+    await p.click('#view-side'); await wait(p, 3000); const c = await cam(p); ok('views still arrive', Math.abs(c.az) < .2, c.az.toFixed(1)); clean(p, 'slow');
+  },
+};
+
+(async () => {
+  await new Promise(r => server.listen(0, r)); address = `http://localhost:${server.address().port}/`;
+  browser = await chromium.launch({ args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'] });
+  await Promise.all((chosen.length ? chosen : Object.keys(groups)).map(async g => { try { await groups[g](); } catch (e) { ok(g + ' ran to the end', false, e.message.split('\n')[0]); } }));
+  await browser.close(); server.close(); console.log(bad ? bad + ' FAILED' : 'all passed'); process.exit(bad ? 1 : 0);
+})();
