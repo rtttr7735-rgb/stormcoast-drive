@@ -1,0 +1,53 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<title>Audi 80 в 3D</title>
+<meta name="claude:search" content="Трёхмерная модель седана Audi 80 поколения B4 1993 года, которую можно рассматривать прямо в браузере. Машину крутят и приближают мышью или пальцем, смотрят спереди, сбоку, сзади и из салона, меняют цвет кузова и включают фары. Светлая фотостудия, машина во весь экран, кнопки как на центральной консоли. 3D viewer, car model, Audi 80 B4 sedan.">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#cfcdc8">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<canvas id="view" tabindex="0" role="img" aria-label="Трёхмерная модель Audi 80 1993 года. Стрелки поворачивают машину, плюс и минус приближают и отдаляют."></canvas>
+
+<header>
+  <h1>Audi 80</h1>
+  <p>Седан B4, 1993 год</p>
+  <details id="about">
+    <summary>О модели</summary>
+    <div>
+      <p>Длина 4482 мм, ширина 1695 мм, высота 1406 мм, колёсная база 2612 мм.</p>
+      <p>Кузов, фары и отделка повторяют фотографии настоящих машин и подогнаны под эти размеры. Салон сделан приблизительно, без фотографий: мелочи в нём могут отличаться. Это любительская модель, а не заводские чертежи.</p>
+    </div>
+  </details>
+</header>
+
+<div id="load" role="status">
+  <p id="loadtext">Загружаю машину…</p>
+  <div id="bar"><i id="fill"></i></div>
+  <button id="retry" type="button" hidden>Попробовать ещё раз</button>
+</div>
+
+<div id="tools" hidden>
+  <button id="lights" class="key" type="button" aria-pressed="false" aria-label="Фары" title="Фары">
+    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M13 5.5h1.5a6.5 6.5 0 0 1 0 13H13c-1.2-2-1.8-4.2-1.8-6.5s.6-4.5 1.8-6.5z"/><path d="M8 7.5 3 9M7.5 11.2l-5 1.5M8 15l-5 1.5"/></svg>
+  </button>
+  <button id="spin" class="key" type="button" aria-pressed="false" aria-label="Вращение" title="Вращение">
+    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 12a8 8 0 1 1-2.6-5.9M20 3.5v4.2h-4.2"/></svg>
+  </button>
+  <button id="full" class="key" type="button" aria-pressed="false" aria-label="Во весь экран" title="Во весь экран" hidden>
+    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5"/></svg>
+  </button>
+</div>
+
+<div id="panel" hidden>
+  <div id="views" role="group" aria-label="Откуда смотреть"></div>
+  <div id="paints" role="group" aria-label="Цвет кузова"></div>
+</div>
+<p id="tip" hidden></p>
+
+<noscript><p class="stop">Чтобы увидеть модель, включите в браузере JavaScript.</p></noscript>
+<script type="module" src="app.js"></script>
+</body>
+</html>
