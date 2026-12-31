@@ -86,7 +86,7 @@ button:focus-visible, summary:focus-visible { outline: 3px solid var(--ink); out
 .inside header { visibility: hidden; }
 .stop { position: fixed; inset: 40% 16px auto; text-align: center; }
 
-@media (min-width: 900px) { #tip { bottom: 92px; } }
+@media (min-width: 980px) { #tip { bottom: 92px; } }
 @media (max-width: 480px) { .key { padding-inline: 2px; } #seats .key { font-size: 14px; } #paints { width: 100%; max-width: 400px; justify-content: space-between; } }
 @media (max-width: 385px) { #pedals button { width: 70px; } #seats .key { font-size: 12.5px; padding-inline: 0; } }
 @media (max-width: 605px) { #tip { bottom: 206px; } }
