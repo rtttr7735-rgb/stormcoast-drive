@@ -1,6 +1,6 @@
 import { PAINTS, studio, stage, floor, dress } from './look.js';
 
-const MODEL = 'audi-80.glb', MODEL_TEXT = 'audi-80.json', MODEL_BYTES = 5246600;          // size is only used for the progress bar
+const MODEL = 'audi-80.glb', MODEL_TEXT = 'audi-80.json', MODEL_BYTES = 6548704;          // size is only used for the progress bar
 const $ = id => document.getElementById(id);
 const canvas = $('view'), still = matchMedia('(prefers-reduced-motion: reduce)');
 const store = { get: k => { try { return localStorage.getItem(k); } catch { return null; } }, set: (k, v) => { try { localStorage.setItem(k, v); } catch { /* private window */ } } };
@@ -16,7 +16,12 @@ const VIEWS = {
   front: { name: 'Спереди', az: -76, el: 7 },
   side: { name: 'Сбоку', az: 0, el: 3 },
   rear: { name: 'Сзади', az: 74, el: 9 },
-  cabin: { name: 'Салон', inside: true, eye: [.30, 1.105, .33], look: [-.55, .86, .20] },
+  // the cabin: eye = where the head is, look = what it turns to, fov = opening of the picture up and down, across = the least from side to side
+  cabin: { seat: 'Руль', inside: true, eye: [.32, 1.12, .35], look: [-.55, .80, .24], fov: 60, across: 64 },
+  dials: { seat: 'Приборы', inside: true, eye: [-.04, .965, .365], look: [-.377, .897, .365], fov: 46, across: 72 },
+  console: { seat: 'Консоль', inside: true, eye: [.10, 1.0, .08], look: [-.35, .69, -.04], fov: 50, across: 44 },
+  seats: { seat: 'Сиденья', inside: true, eye: [-.42, 1.14, 0], look: [1, .70, 0], fov: 64, across: 70 },
+  top: { seat: 'Сверху', open: true, az: -38, el: 48, near: .74, aim: [.16, .66, 0] },
 };
 const rad = d => d * Math.PI / 180, clamp = (v, a, b) => Math.min(b, Math.max(a, v));
 
@@ -74,18 +79,18 @@ async function main() {
   // ---------- camera ----------
   const orbit = new T.OrbitControls(camera, canvas);
   Object.assign(orbit, { enableDamping: true, dampingFactor: .09, zoomToCursor: true, rotateSpeed: .8, zoomSpeed: .9, autoRotateSpeed: 1.1 });
-  let W = 1, H = 1, view = 'start', inside = false, touched = false, dirty = true, far = 20, tween = null, ratio = clamp(devicePixelRatio || 1, 1.5, 2);
+  let W = 1, H = 1, view = 'start', inside = null, open = false, sight = 60, touched = false, dirty = true, far = 20, tween = null, ratio = clamp(devicePixelRatio || 1, 1.5, 2);
   const polar = v => ({ th: rad(v === VIEWS.start && W / H < .8 ? -60 : v.az), ph: rad(90 - v.el) });      // a narrow window gets a slightly more frontal view
   const dirOf = (th, ph) => new T.Vector3(Math.sin(ph) * Math.sin(th), Math.cos(ph), Math.sin(ph) * Math.cos(th));
 
   // free strip of the window between the title and the keys
   const margins = () => { const p = $('panel').offsetHeight; return H < 460 ? { top: 8, bottom: p } : W < 700 ? { top: 128, bottom: p + 44 } : { top: 44, bottom: p + 40 }; };
   function lens() {
-    const a = W / H, wide = inside ? 60 : 27, across = inside ? 64 : 32;
+    const a = W / H, wide = inside ? inside.fov : 27, across = inside ? inside.across : 32;
     camera.fov = a > 1.2 ? wide : clamp(2 * Math.atan(Math.tan(rad(across) / 2) / a) * 180 / Math.PI, wide, inside ? 88 : 75);
-    camera.aspect = a;
+    sight = camera.fov; camera.aspect = a;
     const m = margins();
-    if (inside) camera.clearViewOffset(); else camera.setViewOffset(W, H, 0, Math.round((m.bottom - m.top) / 2), W, H);
+    camera.setViewOffset(W, H, 0, Math.round(inside ? $('panel').offsetHeight / 2 : (m.bottom - m.top) / 2), W, H);
     camera.updateProjectionMatrix();
     if (!inside) far = Math.max(fit(rad(-47), rad(81)), fit(0, rad(87))) * 1.6;
   }
@@ -124,28 +129,31 @@ async function main() {
 
   function enter(name) {               // jump straight to a view
     settle();
-    const v = VIEWS[name]; inside = !!v.inside; document.body.classList.toggle('inside', inside);
-    renderer.toneMappingExposure = mats.setInside(inside);
+    const v = VIEWS[name]; inside = v.inside ? v : null; open = !!v.open; document.body.classList.toggle('inside', !!inside);
+    $('seats').hidden = !inside && !open; $('paints').hidden = !!inside || open;
+    const light = mats.setInside(!!inside || open); renderer.toneMappingExposure = open ? 1.2 : light; mats.setCut(open ? .951 : 9);
     lens();
     if (inside) {
       const e = new T.Vector3(...v.eye), d = new T.Vector3(...v.look).sub(e).normalize(), t = e.clone().addScaledVector(d, .12);
-      Object.assign(orbit, { minDistance: .05, maxDistance: .30, minPolarAngle: .75, maxPolarAngle: 2.2, enablePan: false, rotateSpeed: -.42, zoomToCursor: false });
+      Object.assign(orbit, { minDistance: .035, maxDistance: .15, minPolarAngle: .75, maxPolarAngle: 2.2, enablePan: false, rotateSpeed: -.42, zoomToCursor: false });
       orbit.target.copy(t); camera.position.copy(e); camera.lookAt(t);
     } else {
-      const { th, ph } = polar(v);
+      const { th, ph, r, aim } = goal(v);
       Object.assign(orbit, { minPolarAngle: .12, maxPolarAngle: Math.PI / 2, enablePan: true, rotateSpeed: .8, zoomToCursor: true });
-      orbit.maxDistance = 60; orbit.minDistance = .1; place(th, ph, fit(th, ph), CENTRE);
+      orbit.maxDistance = 60; orbit.minDistance = .1; place(th, ph, r, aim);
     }
     orbit.update(); dirty = true;
   }
+  // a view from outside: direction, distance and the point in the middle
+  const goal = v => { const p = polar(v); return { ...p, r: fit(p.th, p.ph) * (v.near || 1), aim: v.aim || CENTRE }; };
   const pause = ms => new Promise(r => setTimeout(r, ms));
   async function go(name) {
     touched = true; setSpin(false); hideTip();
-    const v = VIEWS[name], cut = inside || v.inside; view = name; mark();
+    const v = VIEWS[name], cut = inside || v.inside || open || v.open; view = name; mark();
     if (still.matches || cut) {
       tween = null;
       if (!still.matches) { canvas.classList.remove('on'); await pause(330); if (view !== name) return; }
-      enter(name); canvas.classList.add('on'); if (v.inside) tip('Осмотритесь: ведите пальцем или мышью');
+      enter(name); mark(); canvas.classList.add('on'); if (v.inside) tip('Осмотритесь: ведите пальцем или мышью'); else if (v.open) tip('Крышу убрали, машину можно крутить');
       return;
     }
     settle(); const a = where(), b = polar(v); let turn = (b.th - a.th) % (2 * Math.PI); if (turn > Math.PI) turn -= 2 * Math.PI; if (turn < -Math.PI) turn += 2 * Math.PI;
@@ -169,10 +177,13 @@ async function main() {
   }
 
   // ---------- keys ----------
-  $('views').append(...Object.entries(VIEWS).filter(([, v]) => v.name).map(([id, v]) => {
-    const b = document.createElement('button'); b.type = 'button'; b.className = 'key'; b.id = 'view-' + id; b.textContent = v.name; b.onclick = () => go(id); return b;
-  }));
-  const mark = () => { for (const id in VIEWS) $('view-' + id)?.setAttribute('aria-pressed', view === id); };
+  const key = (id, text, to) => { const b = document.createElement('button'); b.type = 'button'; b.className = 'key'; b.id = id; b.textContent = text; b.onclick = () => go(to); return b; };
+  $('views').append(...Object.entries(VIEWS).filter(([, v]) => v.name).map(([id, v]) => key('view-' + id, v.name, id)), key('view-cabin', 'Салон', 'cabin'));
+  $('seats').append(...Object.entries(VIEWS).filter(([, v]) => v.seat).map(([id, v]) => key('seat-' + id, v.seat, id)));
+  const mark = () => {
+    for (const id in VIEWS) { $('view-' + id)?.setAttribute('aria-pressed', view === id); $('seat-' + id)?.setAttribute('aria-pressed', view === id); }
+    $('view-cabin').setAttribute('aria-pressed', !!(VIEWS[view]?.seat || inside || open));
+  };
   $('paints').append(...PAINTS.map(p => {
     const b = document.createElement('button'), i = document.createElement('i'); b.type = 'button'; b.id = 'paint-' + p.id; b.title = p.name; b.setAttribute('aria-label', p.name); i.style.setProperty('--c', p.chip); b.append(i);
     b.onclick = () => paint(p); return b;
@@ -181,7 +192,7 @@ async function main() {
   let lit = false;
   $('lights').onclick = () => { lit = !lit; mats.setLights(lit); $('lights').setAttribute('aria-pressed', lit); dirty = true; };
   function setSpin(on) { orbit.autoRotate = on; $('spin').setAttribute('aria-pressed', on); }
-  $('spin').onclick = async () => { const on = !orbit.autoRotate; if (on && inside) { await go('start'); } setSpin(on); if (on) { view = ''; mark(); } };
+  $('spin').onclick = async () => { const on = !orbit.autoRotate; if (on && (inside || open)) { await go('start'); } setSpin(on); if (on) { view = ''; mark(); } };
   if (document.fullscreenEnabled) {
     $('full').hidden = false;
     $('full').onclick = () => { const p = document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen(); p?.catch(() => { $('full').hidden = true; }); };
@@ -190,6 +201,7 @@ async function main() {
   let tipTimer; const hideTip = () => $('tip').classList.add('off');
   function tip(text) { $('tip').textContent = text; $('tip').hidden = false; $('tip').classList.remove('off'); clearTimeout(tipTimer); tipTimer = setTimeout(hideTip, 7000); }
 
+  orbit.addEventListener('change', () => { dirty = true; });
   orbit.addEventListener('start', () => { touched = true; setSpin(false); hideTip(); if (!inside && view) { view = ''; mark(); } });
   canvas.addEventListener('keydown', e => {
     const turn = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[e.key], zoom = { '+': .9, '=': .9, '-': 1.11 }[e.key];
@@ -204,7 +216,7 @@ async function main() {
   function resize() {
     const w = innerWidth, h = innerHeight; if (!w || !h) return;
     W = w; H = h; renderer.setPixelRatio(ratio); renderer.setSize(W, H, false); lens();
-    if (!inside && !tween && (view || !touched)) { const c = where(), v = view ? polar(VIEWS[view]) : c; place(v.th, v.ph, fit(v.th, v.ph), CENTRE); }
+    if (!inside && !tween && (view || !touched)) { const c = where(), v = view ? goal(VIEWS[view]) : { ...c, r: fit(c.th, c.ph), aim: CENTRE }; place(v.th, v.ph, v.r, v.aim); }
     dirty = true;
   }
   addEventListener('resize', resize);
@@ -212,7 +224,13 @@ async function main() {
 
   let last = 0, turned = 0, quiet = 0, busy = 0, frames = 0, cost = 0, sharp = false;
   const full = ratio, detail = r => { if (renderer.getPixelRatio() !== r) renderer.setPixelRatio(r); };      // changing it empties the canvas: draw right after
-  function draw() { if (!inside) centre(); mats.glow.face(camera.position); renderer.render(scene, camera); }
+  function draw() {
+    if (!inside) centre();
+    else {      // in the cabin the wheel or two fingers work like binoculars
+      const k = clamp(where().r / .12, .3, 1.25); orbit.rotateSpeed = -.42 * Math.min(1, k); camera.fov = Math.min(95, sight * k); camera.updateProjectionMatrix();
+    }
+    mats.glow.face(camera.position); renderer.render(scene, camera);
+  }
   function frame(now) {
     requestAnimationFrame(frame);
     const gone = (now - last) / 1000 || 0, dt = Math.min(.1, gone); last = now;

@@ -1,8 +1,11 @@
-# Cabin: seats, dashboard, steering wheel, door panels, roof lining. Made without photos, so only approximate.
+# Cabin: seats, dashboard, steering wheel, door panels, roof lining.
+# The order of dials and controls follows the owner's manual; shapes are made without photos, so they are approximate.
 from curves import *
 from trim import orient, rcap
 from small import text, solid
-from shapely.geometry import Polygon
+from shapely.geometry import Polygon, LineString
+from shapely import affinity as af
+from shapely.ops import unary_union
 A3=np.array
 def rbx(o,mat,c,size,r=.012,n=4,R=None,bulge=0.):
     P,F=rbox(size,min(r,min(size)*.49),n,bulge); P,N,F=soft(P,F)
@@ -25,109 +28,230 @@ def loft(o,mat,path,w,t,side=(0,1,0),n=32,e=4.,shift=None,cap=True):
 def two(o,mat,G,toward):      # single sheet facing a point
     V,N,F=grid(G); s=np.sign(((A3(toward,float)-V)*N).sum(1).mean()); o.add(mat,*orient(V,N*s,F))
 C0=(1.6,0,.85)
+sm=lambda a,b,t: (lambda q:q*q*(3-2*q))(np.clip((np.asarray(t,float)-a)/(b-a),0,1))
+box=lambda t,a,b,s: sm(a-s,a+s,t)*(1-sm(b-s,b+s,t))
+YD=-.365                                              # the driver sits on the left
+RR=lambda u,v,w,h,r,k=4: Polygon(rrect(w,h,r,k)+[u,v])
+DISC=lambda u,v,r,n=32: Polygon(circ(r,n)+[u,v])
+def plane(c,up_,ex=(0,1.,0)):
+    """a working plane facing the passengers: u to the right as they see it, v up, h towards them"""
+    ex=unit(A3(ex,float)); ez=unit(A3(up_,float)); en=np.cross(ez,ex); en=en if en[0]>0 else -en; c=A3(c,float)
+    return lambda uv,h:c+np.outer(np.asarray(uv)[:,0],ex)+np.outer(np.asarray(uv)[:,1],ez)+en*np.reshape(h,(-1,1))
+def flat(o,mat,poly,pl,h):                            # print: one thin layer without sides
+    for g in (poly.geoms if hasattr(poly,'geoms') else [poly]):
+        if g.is_empty: continue
+        V,T=flat_poly(g.simplify(3e-5)); P=pl(V,h); n=unit(pl(V[:1],h+.01)-pl(V[:1],h)); o.add(mat,*orient(P,np.repeat(n,len(P),0),T))
+def say(o,pl,t,u,v,hh,h,mat='mark',w=.15): flat(o,mat,af.translate(text(t,hh,w),u,v-hh/2),pl,h)
+def spin(o,mat,prof,pl,u,v,h=0,seg=32,crease=32):      # turned part standing on a plane
+    c=pl([[u,v]],h)[0]; ax=unit(pl([[u,v]],h+.01)[0]-c); V,N,F=lathe(prof,ax,seg,crease); o.add(mat,V+c,N,F)
+# ---------- upholstery ----------
+def shell(o,y0,path,front_,w,tf,tb,add,cloth,rows,r=.035,vs=None,flute=(),depth=.0045,gap=.020,seams=(),node='body'):
+    """a cushion along a path: add(v,u) shapes its front, cloth(v) tells which strip gets the patterned cloth; flute = seams across it"""
+    u=np.unique(np.round(np.r_[rows,[f+d for f in flute for d in(-gap,-.007,-.0025,0,.0025,.007,gap)]],6)); u=u[(u>=0)&(u<=1)]
+    a=smoothline(np.asarray(path,float),.004); P=np.stack([np.interp(u,np.linspace(0,1,len(a)),a[:,k]) for k in(0,1)],1)
+    T=unit(np.gradient(P,u,axis=0)); n=np.c_[-T[:,1],T[:,0]]; n*=np.sign((n*np.asarray(front_)).sum(1,keepdims=True))
+    v=np.sin(np.linspace(-1,1,25)*np.pi/2) if vs is None else vs; v=np.unique(np.round(np.r_[v,[s*q+d for q in seams for s in(-1,1) for d in(-.022,-.008,0,.008,.022)]],6)); v=v[np.abs(v)<=1]; b=v[::-1][1:-1]
+    rim=lambda q:np.clip(1-np.abs(q)**5,0,1)**.40
+    W=np.interp(u,np.linspace(0,1,len(w)),w); Tf=np.interp(u,np.linspace(0,1,len(tf)),tf); Tb=np.interp(u,np.linspace(0,1,len(tb)),tb); G=[]
+    def row(i,k,s,sh):
+        hf=Tf[i]*rim(v)+add(v,u[i])*rim(v)**.5
+        for q in seams: hf=hf-.0055*np.exp(-((np.abs(v)-q)*W[i]/2/.0035)**2)
+        for f in flute: hf=hf-depth*np.exp(-((u[i]-f)/.0035)**2)*cloth(v)
+        half=W[i]/2-s; Y=np.r_[v*half,b*half]+y0; D=np.r_[hf*k,-Tb[i]*rim(b)*k]; c=P[i]+T[i]*sh; return np.c_[c[0]+n[i,0]*D,Y,c[1]+n[i,1]*D]
+    A=np.radians([90,72,54,36,18]); G=[row(0,max(np.cos(q),0.),r*(1-np.cos(q)),-r*np.sin(q)) for q in A]; m0=len(G); G+=[row(i,1,0,0) for i in range(len(u))]; m1=len(G); G+=[row(-1,max(np.cos(q),0.),r*(1-np.cos(q)),r*np.sin(q)) for q in A[::-1]]
+    G=np.stack(G); V,N,F=grid(G,closed_v=True); c=G.mean(1,keepdims=True)
+    if ((G-c).reshape(-1,3)*N).sum(1).mean()<0: N=-N
+    z=np.linalg.norm(N,axis=1)<.5; N[z]=[0,0,1.]; nv=G.shape[1]; q=np.r_[v,np.full(len(b),9.)][F%nv]; q=np.where((q>8).any(1),9.,q.mean(1)); k=F//nv
+    m=(cloth(np.clip(q,-1,1))>.5)&(q<8)&(k.min(1)>=m0-1)&(k.max(1)<=m1); o.add('cloth',*orient(V,N,F[m]),node); o.add('seat',*orient(V,N,F[~m]),node)
+    return P,n
 def seat(o,y):
-    # cushion
-    x=np.linspace(1.045,1.500,9); z=np.interp(x,[1.045,1.10,1.25,1.42,1.50],[.462,.478,.470,.448,.440]); loft(o,'seat',np.c_[x,np.full(9,y),z],np.interp(x,[1.045,1.12,1.5],[.400,.440,.440]),np.interp(x,[1.045,1.1,1.5],[.085,.115,.120]),e=4.5)
-    for s in(-1,1): loft(o,'seat',np.c_[x,np.full(9,y+s*.216),z+np.interp(x,[1.045,1.15,1.5],[.004,.022,.030])],np.interp(x,[1.045,1.12,1.5],[.062,.078,.082]),np.interp(x,[1.045,1.12,1.5],[.085,.120,.130]),e=3.2,n=20)
-    # backrest
-    u=np.linspace(0,1,11); xb=1.470+np.interp(u,[0,.3,1],[0,.075,.262]); zb=.470+.600*u; w=np.interp(u,[0,.2,.55,.85,1],[.400,.420,.430,.400,.350]); t=np.interp(u,[0,.25,.7,1],[.110,.120,.100,.072]); loft(o,'seat',np.c_[xb,np.full(11,y),zb],w,t,e=4.2)
-    for s in(-1,1): v=slice(0,9); loft(o,'seat',np.c_[xb[v]-.024,y+s*(w[v]/2-.004),zb[v]],np.interp(u[v],[0,.4,.8],[.080,.088,.060]),np.interp(u[v],[0,.4,.8],[.110,.128,.085]),e=3.,n=20)
-    # stitched centre panels
-    for a in np.linspace(.18,.78,6):
-        i=a; xx=np.interp(i,u,xb); zz=np.interp(i,u,zb); tt=np.interp(i,u,t); d=unit(A3([-.93,0,.37])); yy=np.linspace(y-.150,y+.150,9); V,N,F=sweep(np.c_[np.full(9,xx),yy,np.full(9,zz)]+d*(tt/2-.0006),circ(.0022,6)); o.add('dash',V,N,F)
-    # head restraint on two chrome posts, slightly tilted
-    for s in(-1,1): V,N,F=sweep(A3([(1.722,y+s*.058,1.060),(1.752,y+s*.058,1.145)]),circ(.0055,10)); o.add('chrome',V,N,F)
-    p=np.c_[np.interp(np.linspace(0,1,7),[0,1],[1.742,1.778]),np.full(7,y),np.linspace(1.118,1.246,7)]; loft(o,'seat',p,np.interp(np.linspace(0,1,7),[0,.4,1],[.250,.268,.225]),np.interp(np.linspace(0,1,7),[0,.4,1],[.070,.084,.060]),e=3.6)
-    # base, rails and recliner covers
-    rbx(o,'dash',(1.285,y,.345),(.440,.400,.120),.03); 
-    for s in(-1,1): rbx(o,'dash',(1.490,y+s*.258,.430),(.150,.022,.085),.010)
+    bol=lambda hh,a,b:lambda v,u:hh(u)*box(np.abs(v),a,b,.13); mid=lambda c:lambda v:(np.abs(v)<c)*1.
+    # cushion and backrest: padded sides, cloth in the middle with seams across
+    shell(o,y,[(1.055,.436),(1.12,.448),(1.24,.441),(1.38,.424),(1.505,.408)],(0,1),[.470,.505,.515,.505,.470],[.050,.062,.062,.058],[.060,.075,.075,.070],bol(lambda u:.030+.010*np.sin(np.pi*u),.80,.96),mid(.64),np.linspace(0,1,13),r=.040,flute=[.24,.42,.60,.78],seams=[.64],gap=.035)
+    t=np.linspace(0,1,9); bx=1.500+np.interp(t,[0,.25,.6,1],[0,.060,.158,.262]); bz=.455+.600*t
+    shell(o,y,np.c_[bx,bz],(-1,.35),[.455,.480,.505,.505,.480,.430,.375],[.050,.060,.058,.050,.040],[.055,.055,.050,.040,.032],bol(lambda u:.044*np.interp(u,[0,.2,.6,.85,1],[.5,.9,1,.45,.15]),.80,.97),mid(.62),np.linspace(0,1,17),r=.034,flute=[.16,.29,.42,.55,.68,.81],seams=[.62],gap=.030)
+    # map pocket on the back
+    d=unit(A3([.93,0,-.36])); c=A3([1.500+.150+.052,y,.455+.27]); pk=lambda uv,h:c+np.outer(np.asarray(uv)[:,0],[0,1.,0])+np.outer(np.asarray(uv)[:,1],unit(A3([.36,0,.93])))+d*np.reshape(h,(-1,1)); rcap(o,'seat',(0,0),.330,.240,.035,[(0,-.020),(.003,.001),(.012,.007),(.05,.010)],lambda u,v,h:pk(np.c_[u,v],h),6)
+    for s in(-1,1):
+        spin(o,'button',[(0,.010),(.012,.010),(.013,.008),(.014,-.01)],lambda uv,h,s=s:A3([1.747,y+s*.056,1.080])+np.outer(np.asarray(uv)[:,0],[0,1.,0])+A3([.22,0,.97])*h,0,0,0,20); V,N,F=sweep(A3([(1.742,y+s*.056,1.070),(1.768,y+s*.056,1.165)]),circ(.0055,12)); o.add('chrome',V,N,F)
+    k=np.linspace(0,1,9); hp=np.c_[1.752+.036*k,1.128+.130*k]; shell(o,y,hp,(-1,.2),[.245,.268,.272,.262,.225],[.034,.044,.042,.030],[.034,.040,.036,.026],lambda v,u:0*v,mid(.70),k,r=.022,seams=[.70])
+    # base, rails, height lever and backrest wheel
+    rbx(o,'dash',(1.285,y,.350),(.430,.400,.085),.03)
+    for s in(-1,1): V,N,F=sweep(A3([(1.02,y+s*.170,.318),(1.60,y+s*.170,.312)]),rrect(.034,.022,.004,2)); o.add('steel',V,N,F); rbx(o,'dash',(1.420,y+s*.262,.400),(.300,.020,.075),.010)
+    s=1 if y>0 else -1; q=lambda uv,h:A3([1.500,y+s*.272,.420])+np.outer(np.asarray(uv)[:,0],[1.,0,0])+np.outer(np.asarray(uv)[:,1],[0,0,1.])+A3([0,s*1.,0])*np.reshape(h,(-1,1)); spin(o,'button',[(0,.026),(.030,.026),(.034,.022),(.035,.0)],q,0,0,0,24); solid(o,'button',RR(-.20,-.005,.110,.022,.008),q,.020,.005)
 def seats1(): o=M(); seat(o,.365); return o
 def seats():
-    o=M()
-    # rear bench
-    y=np.linspace(-.640,.640,3); x=np.linspace(2.000,2.440,8); z=np.interp(x,[2.0,2.06,2.25,2.44],[.468,.488,.470,.448]); loft(o,'seat',np.c_[x,np.zeros(8),z],np.interp(x,[2.0,2.1,2.44],[1.30,1.33,1.27]),np.interp(x,[2.0,2.08,2.44],[.105,.140,.150]),e=9.,n=44)
-    u=np.linspace(0,1,9); xb=2.420+np.interp(u,[0,.3,1],[0,.055,.205]); zb=.470+.480*u
-    for yc,w in((-.328,.672),(.328,.672)): loft(o,'seat',np.c_[xb,np.full(9,yc),zb],np.interp(u,[0,.5,1],[w,w*.995,w*.985]),np.interp(u,[0,.3,1],[.150,.150,.100]),e=6.,n=36)
-    yy=np.linspace(-.700,.700,9); two(o,'carpet',np.stack([np.c_[np.full(9,a),yy*k,np.full(9,b)] for a,b,k in((2.440,.300,1.),(2.500,.600,1.),(2.640,.940,.97),(2.660,.962,.95))],0),(1.4,0,.8))
-    for yc in(-.360,.360):
-        p=np.c_[np.linspace(2.640,2.660,6),np.full(6,yc),np.linspace(.990,1.085,6)]; loft(o,'seat',p,np.interp(np.linspace(0,1,6),[0,.4,1],[.245,.255,.215]),np.interp(np.linspace(0,1,6),[0,.4,1],[.066,.074,.052]),e=3.6)
-    for s in(-1,1): loft(o,'seat',smoothline(A3([(2.385,s*.632,.430),(2.415,s*.638,.560),(2.480,s*.634,.720),(2.560,s*.622,.860),(2.615,s*.608,.930)]),.06),.120,.150,e=3.2,n=20)
-    # belts on the B pillars
-    for s in(-1,1): V,N,F=sweep(A3([(1.600,s*.578,1.185),(1.575,s*.655,.900),(1.560,s*.690,.560),(1.545,s*.690,.330)]),rrect(.046,.0016,.0007,1),up=(0,-s,0)); o.add('dash',V,N,F); rbx(o,'dash',(1.602,s*.572,1.190),(.05,.018,.028),.006)
+    o=M(); two_=lambda v:((np.abs(v)>.16)&(np.abs(v)<.86))*1.; f=lambda hh:lambda v,u:hh*(box(np.abs(v),.93,1.2,.06)+.55*box(np.abs(v),-.2,.12,.05)); vs=np.unique(np.r_[np.sin(np.linspace(-1,1,33)*np.pi/2),np.linspace(-.9,.9,25)])
+    shell(o,0,[(2.000,.420),(2.08,.432),(2.24,.418),(2.44,.395)],(0,1),[1.27,1.31,1.31,1.25],[.052,.066,.066,.060],[.09,.09,.08],f(.022),two_,np.linspace(0,1,11),r=.040,vs=vs,flute=[.25,.45,.65,.85],seams=[.16,.86],gap=.035)
+    t=np.linspace(0,1,8); shell(o,0,np.c_[2.440+np.interp(t,[0,.3,1],[0,.055,.195]),.440+.480*t],(-1,.3),[1.27,1.30,1.29,1.25,1.19],[.058,.066,.060,.046],[.05,.05,.04],f(.030),two_,np.linspace(0,1,15),r=.032,vs=vs,flute=[.20,.36,.52,.68,.84],seams=[.16,.86],gap=.030)
+    yy=np.linspace(-.700,.700,9); two(o,'carpet',np.stack([np.c_[np.full(9,a),yy*k,np.full(9,b)] for a,b,k in((2.440,.300,1.),(2.520,.600,1.),(2.655,.940,.97),(2.675,.962,.95))],0),(1.4,0,.8))
+    k=np.linspace(0,1,7)
+    for yc in(-.350,.350):
+        shell(o,yc,np.c_[2.655+.026*k,.985+.095*k],(-1,.2),[.225,.248,.246,.205],[.030,.038,.026],[.028,.034,.024],lambda v,u:0*v,lambda v:(np.abs(v)<.70)*1.,k,r=.020,seams=[.70])
+        for s in(-1,1): V,N,F=sweep(A3([(2.655,yc+s*.05,.930),(2.664,yc+s*.05,1.00)]),circ(.005,10)); o.add('chrome',V,N,F)
+    # side bolsters, buckles, belts on the middle pillars
+    for s in(-1,1): loft(o,'seat',smoothline(A3([(2.395,s*.640,.430),(2.425,s*.646,.560),(2.495,s*.642,.720),(2.575,s*.630,.860),(2.625,s*.616,.925)]),.05),.105,.140,e=3.2,n=20)
+    for yc in(-.42,-.10,.10,.42): rbx(o,'button',(2.405,yc,.505),(.030,.026,.050),.006,3,rot((0,1,0),20)); rbx(o,'needle',(2.399,yc,.5305),(.016,.018,.006),.002,2,rot((0,1,0),20))
+    for s in(-1,1):
+        rbx(o,'button',(1.470,s*.108,.520),(.028,.024,.075),.006,3,rot((0,1,0),18)); rbx(o,'needle',(1.482,s*.108,.5585),(.018,.016,.006),.002,2,rot((0,1,0),18))
+        V,N,F=sweep(A3([(1.600,s*.578,1.185),(1.575,s*.655,.900),(1.560,s*.690,.560),(1.545,s*.690,.330)]),rrect(.046,.0016,.0007,1),up=(0,-s,0)); o.add('belt',V,N,F); rbx(o,'dash',(1.602,s*.572,1.190),(.05,.018,.028),.006); rbx(o,'button',(1.574,s*.652,.880),(.055,.008,.030),.003,3)
     return o
+# ---------- dashboard ----------
+def vent(o,pl,u,v,w,h):
+    solid(o,'button',RR(u,v,w+.012,h+.012,.010).difference(RR(u,v,w,h,.006)),pl,.0070,.0018); flat(o,'gap',RR(u,v,w,h,.006),pl,.0004)
+    for k in np.linspace(-1,1,7)*(w/2-.010): flat(o,'dash',RR(u+k,v,.0016,h-.002,.0004,1),pl,.0016)
+    n=max(3,int(round(h/.0115)))
+    for k in range(n): z=v+(k-(n-1)/2)*h/n; solid(o,'button',RR(u,z,w-.002,.0034,.0012,2),pl,.0056,.0008)
+    solid(o,'button',RR(u,v,.013,.015,.003,3),pl,.0110,.0020)
+def button(o,pl,u,v,w,h,icon=None,mat='button',red=False,hh=.0085):
+    solid(o,mat,RR(u,v,w,h,.0022,3),pl,hh,.0013)
+    if icon is not None: flat(o,'needle' if red else 'mark',af.translate(icon,u,v),pl,hh+.0003)
+L_=lambda ls,w=.0009: unary_union([LineString(l).buffer(w/2,quad_segs=3) for l in ls])
+def ic(k):
+    a=lambda cx,cy,r,p,q,n=12:[(cx+r*np.cos(t),cy+r*np.sin(t)) for t in np.radians(np.linspace(p,q,n))]
+    if k=='hazard': t=lambda r:[(r*np.cos(np.radians(b)),r*np.sin(np.radians(b))-.001) for b in(90,210,330,90)]; return L_([t(.0068),t(.0034)],.0011)
+    if k=='lamp': return L_([a(.001,0,.0042,-90,90),[(.001,-.0042),(.001,.0042)]]+[[(-.0015,y),(-.0062,y-.0008)] for y in(-.003,0,.003)])
+    if k=='fog': return L_([a(.001,0,.0042,-90,90),[(.001,-.0042),(.001,.0042)],[(-.0035,-.0046),(-.0030,0),(-.0042,.0046)]]+[[(-.0012,y),(-.0062,y-.0008)] for y in(-.003,0,.003)])
+    if k=='rear': return L_([[(-.0055,-.004),(.0055,-.004),(.0055,.004),(-.0055,.004),(-.0055,-.004)]]+[[(x,-.0022),(x+.0008,0),(x,.0022)] for x in(-.003,0,.003)])
+    if k=='fan': return unary_union([af.rotate(af.scale(DISC(.0028,0,.0024,12),1,.55,origin=(.0028,0)),b,origin=(0,0)) for b in(30,120,210,300)])
+    if k=='face': return L_([a(-.002,.0035,.0017,0,360),[(-.002,.0012),(-.002,-.0025),(.002,-.0025),(.002,-.0060)],[(.0062,.0005),(.0015,.0005)]])
+    if k=='seat': return L_([[(-.003,.005),(-.0018,-.002),(.0040,-.002)],[(-.002,-.0045),(.004,-.0045)]],.0013)
 def dash():
-    o=M(); pr=A3([(.470,.905),(.560,.932),(.680,.944),(.800,.946),(.880,.938),(.925,.922),(.945,.902),(.950,.880),(.944,.830),(.930,.770),(.905,.700),(.870,.630),(.835,.560),(.800,.500),(.720,.470)]); q=smoothline(pr,.022); y=np.r_[np.linspace(-.705,-.60,5),np.linspace(-.56,.56,26),np.linspace(.60,.705,5)]
-    def off(y,z): e=S.smooth(.52,.70,np.abs(y)); return -.050*e
-    G=np.stack([np.c_[q[:,0]+off(v,0)*np.interp(q[:,0],[.47,.9],[0,1]),np.full(len(q),v),q[:,1]-.004*abs(v)] for v in y],1); two(o,'dash',G,(1.4,0,1.4))
-    # instrument hood in front of the driver (left-hand drive)
-    yc=-.365; a=np.linspace(np.pi,0,30); xs=np.linspace(.700,1.0080,9)
-    def hood(x,dr=0.,dz=0.): k=np.interp(x,[.70,.82,1.008],[.25,.85,1.]); return np.c_[np.full(30,x),yc-(.218+dr)*np.sign(np.cos(a))*np.abs(np.cos(a))**.55*-1,.9080+dz+(.0860+dr)*k*np.abs(np.sin(a))**.62]
-    G=np.stack([hood(x) for x in xs],0); two(o,'dash',G,(1.2,yc,2.5)); G2=np.stack([hood(x,-.012) for x in xs],0); V,N,F=grid(G2); s=np.sign(((A3([.95,yc,.90])-V)*N).sum(1).mean()); o.add('dash',*orient(V,N*s,F)); two(o,'dash',np.stack([hood(1.008),hood(1.0115,-.006),hood(1.008,-.012)],0),(2.6,yc,.93))
-    # cluster: sloping dark panel with dials
-    ex=A3([0,1.,0]); ez=unit(A3([-.22,0,1.])); en=np.cross(ex,ez)*1.; en=en if en[0]>0 else -en; c=A3([.9620,yc,.8960]); pl=lambda uv,h:c+np.outer(uv[:,0],ex)+np.outer(uv[:,1],ez)+en*h
-    solid(o,'ink',Polygon(rrect(.400,.150,.030,5)),pl,.0010)
-    def dial(u,v,r,n,a0,a1,val):
-        solid(o,'dash',Polygon(circ(r+.0045,40)+[u,v]).difference(Polygon(circ(r,40)+[u,v])),pl,.0052,.001)
-        for i in range(n): t=np.radians(a0+(a1-a0)*i/(n-1)); d=A3([np.cos(t),np.sin(t)]); L=.0085 if i%2==0 else .0050; p=Polygon(rrect(.0014,L,.0003,1)); from shapely import affinity as af; g=af.translate(af.rotate(p,np.degrees(t)-90,origin=(0,0)),u+d[0]*(r-.005-L/2),v+d[1]*(r-.005-L/2)); solid(o,'plate',g,pl,.0014)
-        t=np.radians(a0+(a1-a0)*val); from shapely import affinity as af; g=af.translate(af.rotate(Polygon([(-.0018,-.010),(.0018,-.010),(.0007,r*.82),(-.0007,r*.82)]),np.degrees(t)-90,origin=(0,0)),u,v); solid(o,'needle',g,pl,.0034); solid(o,'black',Polygon(circ(.0065,20)+[u,v]),pl,.0050,.0012)
-    dial(-.105,.010,.0460,15,225,-45,0.); dial(.105,.010,.0460,17,225,-45,0.); dial(-.012,.028,.0225,7,200,-20,.35); dial(.030,-.030,.0180,5,200,-20,.55)
-    # centre console turned slightly to the driver
-    Rz=rot((0,0,1),-9); cc=A3([1.0030,.026,.7400]); ex=Rz@A3([0,1.,0]); ez=unit(A3([-.16,0,1.])); en=unit(np.cross(ex,ez)); en=en if en[0]>0 else -en; pc=lambda uv,h:cc+np.outer(uv[:,0],ex)+np.outer(uv[:,1],ez)+en*h
-    solid(o,'dash',Polygon(rrect(.250,.330,.018,4)),lambda uv,h:pc(uv,h-.100),.104,.004)
-    for u in(-.060,.060):
-        solid(o,'ink',Polygon(rrect(.104,.052,.007,3)+[u,.122]),pc,.0046)
-        for k in range(5): solid(o,'dash',Polygon(rrect(.098,.0036,.001,1)+[u,.102+k*.0100]),pc,.0072)
-    solid(o,'ink',Polygon(rrect(.184,.054,.004,3)+[0,.050]),pc,.0075,.001); solid(o,'screen',Polygon(rrect(.088,.017,.002,2)+[.004,.060]),pc,.0080)
-    for u in(-.074,.074): solid(o,'black',Polygon(circ(.0095,24)+[u,.052]),pc,.0165,.0018)
-    for k in range(6): solid(o,'black',Polygon(rrect(.0125,.0062,.001,1)+[-.036+k*.0158,.036]),pc,.0095,.0008)
-    solid(o,'ink',Polygon(rrect(.200,.046,.004,3)+[0,-.012]),pc,.0050)
-    for u in(-.064,0,.064): solid(o,'black',Polygon(circ(.0165,28)+[u,-.012]),pc,.0190,.0022); solid(o,'plate',Polygon(rrect(.0016,.0085,.0004,1)+[u,-.0035]),pc,.0194)
-    for k in range(5): solid(o,'black',Polygon(rrect(.0300,.0170,.002,2)+[-.076+k*.038,-.052]),pc,.0080,.0014)
-    solid(o,'ink',Polygon(rrect(.205,.070,.006,3)+[0,-.112]),pc,.0046)
-    # passenger side: glove box lid, side vents
-    ex=A3([0,1.,0]); ez=unit(A3([.24,0,1.])); en=unit(np.cross(ex,ez)); en=en if en[0]>0 else -en; pg=lambda uv,h:A3([.9200,.385,.7300])+np.outer(uv[:,0],ex)+np.outer(uv[:,1],ez)+en*h; solid(o,'dash',Polygon(rrect(.370,.165,.016,4)),pg,.0070,.003); solid(o,'black',Polygon(rrect(.070,.016,.004,3)+[-.02,.062]),pg,.0120,.0020)
-    for yy in(-.612,.612):
-        pv=lambda uv,h:A3([.9150,yy,.858])+np.outer(uv[:,0],[0,1,0])+np.outer(uv[:,1],unit(A3([-.05,0,1.])))+A3([1.,0,.05])*h; solid(o,'ink',Polygon(rrect(.088,.052,.007,3)),pv,.0050)
-        for k in range(5): solid(o,'dash',Polygon(rrect(.082,.0034,.001,1)+[0,-.020+k*.0100]),pv,.0078)
-    # steering wheel
-    cw=A3([1.1050,yc,.8120]); ax=unit(A3([.900,0,.436])); e1=A3([0,1.,0]); e2=np.cross(ax,e1); e2=e2 if e2[2]>0 else -e2; pw=lambda uv,h:cw+np.outer(uv[:,0],e1)+np.outer(uv[:,1],e2)+ax*h
-    t=np.linspace(0,2*np.pi,72,endpoint=False); V,N,F=sweep(pw(np.c_[np.cos(t),np.sin(t)]*.1880,.0),circ(.0138,12,.0150),up=ax,closed=True); o.add('wheelrim',V,N,F)
-    hub=Polygon(rrect(.150,.112,.030,6)); solid(o,'wheelrim',hub,lambda uv,h:pw(uv,h-.040),.0360,.0080)
+    o=M()
+    # padded top, a recessed strip and the lower half with the glove box
+    pr=A3([(.470,.905),(.560,.930),(.680,.941),(.800,.944),(.868,.938),(.905,.921),(.921,.894),(.918,.866),(.905,.846)]); q=smoothline(pr,.016); lw=smoothline(A3([(.898,.806),(.921,.796),(.934,.770),(.940,.720),(.938,.660),(.925,.605),(.895,.560),(.840,.525),(.740,.490)]),.018)
+    prof=np.vstack([q,[(.889,.842),(.885,.834),(.885,.818),(.888,.809)],lw]); y=np.r_[np.linspace(-.705,-.60,6),np.linspace(-.56,.56,29),np.linspace(.60,.705,6)]
+    off=lambda v:-.050*sm(.52,.70,abs(v)); G=np.stack([np.c_[prof[:,0]+off(v)*np.interp(prof[:,0],[.47,.9],[0,1]),np.full(len(prof),v),prof[:,1]-.004*abs(v)] for v in y],1); two(o,'dash',G,(1.4,0,1.2))
+    for v in(-.705,.705): i=0 if v<0 else -1; g=G[:,i]; c=g.mean(0); V=np.vstack([g,c]); n=len(g); F=np.array([(k,k+1,n) for k in range(n-1)]); o.add('dash',*orient(V,np.tile([0,np.sign(v),0],(n+1,1)),F))
+    ps=plane((.8885,.395,.826),(-.02,0,1.)); solid(o,'strip',RR(0,0,.400,.019,.005),ps,.0030,.0008)
+    # demister slot along the windscreen
+    pt=lambda uv,h:np.c_[np.full(len(uv),.545)+uv[:,1],uv[:,0],np.full(len(uv),.9270+h)+.22*uv[:,1]]; flat(o,'gap',unary_union([RR(k,0,.020,.012,.003,2) for k in np.arange(-.52,.53,.026)]),pt,.0012)
+    # instrument hood: one wide opening for the dials and the two columns of switches
+    outline=af.translate(Polygon(rrect(.530,.168,.030,8)).union(Polygon(np.vstack([[(-.265,-.02)],[(.265*np.cos(a)*1.0,.030+.066*np.sin(a)**.55) for a in np.linspace(np.pi,0,41)],[(.265,-.02)]]))),0,0); outline=outline.buffer(-.012).buffer(.012)
+    ring=lambda d:resample(np.array(outline.buffer(d,quad_segs=8).exterior.coords)[:-1],.0085,True)
+    base=resample(np.array(outline.exterior.coords)[:-1],.0100,True); m=len(base); nr=unit(np.roll(base,-1,0)-np.roll(base,1,0)); nr=np.c_[nr[:,1],-nr[:,0]]; nr*=np.sign((nr*base).sum())
+    zc=.8960; lean=lambda v:.26*v        # the upper lip reaches further back than the lower one
+    def hoop(x,d,k=1.): p=base+nr*d; return np.c_[x+lean(p[:,1])*k,YD+p[:,0],zc+p[:,1]]
+    rows=[]
+    for x,k in((.700,0),(.780,.35),(.860,.75),(.930,1),(.965,1)): h=hoop(x,.0,k); top_=h[:,2]>zc; f=np.interp(x,[.70,.80,.90,.965],[-.050,-.018,-.004,0]); h[:,2]+=np.where(top_,f*(h[:,2]-zc)/.10,0); rows.append(h)
+    rows+=[hoop(.9790,-.0008),hoop(.9850,-.0035),hoop(.9870,-.0075),hoop(.9850,-.0115),hoop(.9780,-.0140),hoop(.9500,-.0165),hoop(.9230,-.0185)]; V,N,F=grid(np.stack(rows),closed_v=True); mid_=A3([0,YD,zc]); s=np.sign((((V-mid_)*[0,1,1]*N).sum(1))[:3*m].mean()); o.add('dash',*orient(V,N*s,F))
+    # dials
+    pl=plane((.9290,YD,zc),(.26,0,1.)); inner=Polygon(base-nr*.0100); flat(o,'button',inner,pl,0); glass_=RR(0,.004,.412,.132,.022,6); solid(o,'ink',glass_,pl,.0014,.0004); ang=lambda a0,a1,k:np.radians(a0+(a1-a0)*k)
+    def dial(u,v,r,val,a0,a1,major,minor,labels,hh,rl=.66,red=None,nw=.0016):
+        solid(o,'button',DISC(u,v,r+.0035,64).difference(DISC(u,v,r,64)),pl,.0046,.0010); flat(o,'face',DISC(u,v,r,64),pl,.0017)
+        tick=lambda k,L,w:af.translate(af.rotate(RR(0,0,L,w,w*.2,1),np.degrees(ang(a0,a1,k)),origin=(0,0)),u+np.cos(ang(a0,a1,k))*(r-.003-L/2),v+np.sin(ang(a0,a1,k))*(r-.003-L/2))
+        flat(o,'mark',unary_union([tick(k,r*.17,r*.028) for k in np.linspace(0,1,major)]+[tick(k,r*.10,r*.014) for k in np.linspace(0,1,minor)]),pl,.0021)
+        if red: a=ang(a0,a1,np.linspace(red,1,16)); flat(o,'needle',LineString(np.c_[u+np.cos(a)*(r-.0025),v+np.sin(a)*(r-.0025)]).buffer(.0011),pl,.0024)
+        for k,t in labels: a=ang(a0,a1,k); say(o,pl,t,u+np.cos(a)*r*rl,v+np.sin(a)*r*rl,hh,.0021)
+        a=ang(a0,a1,val); solid(o,'needle',af.translate(af.rotate(Polygon([(-r*.16,-nw*.6),(r*.84,-nw*.28),(r*.84,nw*.28),(-r*.16,nw*.6)]),np.degrees(a),origin=(0,0)),u,v),pl,.0044,.0003); spin(o,'button',[(0,.0066),(r*.10,.0066),(r*.125,.0056),(r*.13,.002)],pl,u,v,0,24)
+    dial(-.0720,.008,.0520,0,222,-42,8,36,[(k/7,str(k)) for k in range(8)],.0078,.69,red=6.2/7); dial(.0720,.008,.0520,0,222,-42,12,23,[(k/11,str(k*20)) for k in range(12)],.0058,.67)
+    dial(-.1640,-.006,.0255,.50,215,55,3,7,[(0,'C'),(1,'H')],.0056,.55,red=.88,nw=.0013); dial(.1640,-.006,.0255,.66,125,-35,3,9,[(0,'0'),(.5,'1/2'),(1,'1')],.0050,.50,nw=.0013)
+    say(o,pl,'1/min x1000',-.0720,-.0100,.0034,.0021); say(o,pl,'km/h',.0720,-.0100,.0044,.0021)
+    solid(o,'button',RR(-.0720,-.0270,.0260,.0100,.0015,2),pl,.0026); say(o,pl,'10:09',-.0720,-.0270,.0062,.0030,'lcd',.13)
+    solid(o,'button',RR(.0720,-.0270,.0300,.0085,.0012,2),pl,.0026); say(o,pl,'124 580',.0720,-.0270,.0048,.0030)
+    for k in range(7): flat(o,'face',RR(-.036+k*.012,-.0560,.0095,.0070,.001,1),pl,.0021)
+    flat(o,'needle',RR(-.024,-.0560,.0050,.0030,.0008,2),pl,.0024); flat(o,'needle',DISC(.012,-.0560,.0021,14).difference(DISC(.012,-.0560,.0013,14)),pl,.0024); spin(o,'button',[(0,.010),(.0026,.010),(.003,.009),(.003,.001)],pl,.116,-.052,0,14); spin(o,'button',[(0,.010),(.0026,.010),(.003,.009),(.003,.001)],pl,-.116,-.052,0,14)
+    # switch columns: lights on the left, rear window and heated seats on the right
+    for s,icons in((-1,('lamp','fog','fog')),(1,('rear','seat','seat'))):
+        for k,i in enumerate(icons): button(o,pl,s*.2265,.036-k*.031,.026,.028,ic(i),hh=.0075)
+    # centre console, turned slightly to the driver
+    ex=rot((0,0,1),-9)@A3([0,1.,0]); pc=plane((1.0000,.040,.7360),(-.13,0,1.),ex); solid(o,'dash',RR(0,0,.246,.330,.020,6),lambda uv,h:pc(uv,h-.110),.112,.006); solid(o,'button',RR(0,-.002,.214,.302,.010),pc,.0034,.0008); pc_=lambda uv,h:pc(uv,np.asarray(h)+.0030)
+    for u in(-.054,.054): vent(o,pc_,u,.112,.090,.048)
+    for k,(i,r) in enumerate((('rear',0),('seat',0),('hazard',1),('seat',0),('fog',0))): button(o,pc_,(k-2)*.0405,.064,.037,.021,ic(i) if k in(0,2) else None,red=bool(r),hh=.0065)
+    flat(o,'face',RR(0,.0165,.204,.062,.004),pc_,.0010)      # heater: fan, temperature, direction of the air
+    for n_,(u,lab) in enumerate(((-.066,'fan'),(0,'t'),(.066,'face'))):
+        v=.0155; spin(o,'button',[(0,.0190),(.0135,.0190),(.0155,.0175),(.0165,.0030),(.0205,.0020),(.0205,0)],pc_,u,v,.0008,40); solid(o,'button',RR(u,v,.0062,.0300,.0024,3),pc_,.0235,.0014); flat(o,'mark',RR(u,v+.0110,.0013,.0070,.0004,1),pc_,.0238)
+        A=np.radians(np.linspace(220,-40,5 if n_!=1 else 11)); R_=.0252
+        if lab=='fan': [say(o,pc_,str(k),u+np.cos(a)*R_,v+np.sin(a)*R_,.0042,.0013) for k,a in enumerate(A)]; flat(o,'mark',af.translate(ic('fan'),u,v-.0245),pc_,.0013)
+        elif lab=='t':
+            for k,a in enumerate(A): flat(o,'needle' if k>5 else 'cold',DISC(u+np.cos(a)*R_,v+np.sin(a)*R_,.0009+.00012*abs(k-5),10),pc_,.0013)
+        else:
+            for a in A: flat(o,'mark',DISC(u+np.cos(a)*R_,v+np.sin(a)*R_,.0011,10),pc_,.0013)
+            flat(o,'mark',af.translate(ic('face'),u,v-.0245),pc_,.0013)
+    # radio with cassette
+    r0=-.0480; solid(o,'ink',RR(0,r0,.186,.054,.003),pc_,.0060,.0010); flat(o,'screen',RR(.004,r0+.0135,.080,.0170,.0015),pc_,.0063); say(o,pc_,'101.7',.004,r0+.0135,.0088,.0066,'lcd',.12); solid(o,'button',RR(.004,r0-.0020,.104,.0085,.001,2),pc_,.0068,.0004); flat(o,'gap',RR(.004,r0-.0020,.098,.0050,.0008,2),pc_,.0071)
+    for u in(-.074,.076): spin(o,'button',[(0,.0150),(.0082,.0150),(.0094,.0138),(.0098,.0)],pc_,u,r0+.010,.0058,28); flat(o,'mark',RR(u,r0+.0160,.0010,.0045,.0003,1),pc_,.0211)
+    for k in range(6): button(o,pc_,-.0390+k*.0172,r0-.0165,.0150,.0085,None,hh=.0080); say(o,pc_,str(k+1),-.0390+k*.0172,r0-.0165,.0042,.0083)
+    for u in(-.074,.076): button(o,pc_,u,r0-.0165,.0190,.0085,None,hh=.0080)
+    # ashtray and lighter
+    solid(o,'button',RR(-.022,-.1130,.142,.054,.006),pc_,.0060,.0018); solid(o,'dash',RR(-.022,-.0950,.050,.0080,.003),pc_,.0100,.0016); spin(o,'button',[(0,.012),(.0085,.012),(.0100,.0100),(.0104,.004),(.0135,.0035),(.0140,0)],pc_,.078,-.1130,0,28); flat(o,'mark',af.translate(L_([[(-.0030,-.003),(-.0010,.0035)],[(.0010,-.003),(.0030,.0035)]]),.078,-.1130),pc_,.0123)
+    # glove box, side vents, ignition, lower cover by the driver's knees
+    pg=plane((.9400,.400,.6990),(.015,0,1.)); solid(o,'gap',RR(0,-.002,.400,.170,.018),pg,.0010); solid(o,'dash',RR(0,-.002,.393,.163,.016,6),pg,.0080,.0035); solid(o,'button',RR(-.02,.058,.078,.022,.005),pg,.0130,.0024); spin(o,'chrome',[(0,.0010),(.0050,.0010),(.0056,0)],pg,.004,.058,.0130,18)
+    for yy in(-.655,.648): vent(o,plane((.8930,yy,.884),(.06,0,1.),(-.32 if yy>0 else .32,1.,0)),0,0,.074,.044)
+    pk=plane((.9400,YD,.6900),(.015,0,1.)); solid(o,'gap',RR(0,-.010,.420,.150,.018),pk,.0008); solid(o,'dash',RR(0,-.010,.414,.144,.016,6),pk,.0065,.0030); solid(o,'button',RR(-.150,.030,.060,.016,.005),pk,.0110,.002)
+    # steering wheel with four spokes
+    cw=A3([1.1080,YD,.8000]); ax=unit(A3([.900,0,.436])); e1=A3([0,1.,0]); e2=np.cross(ax,e1); e2=e2 if e2[2]>0 else -e2; pw=lambda uv,h:cw+np.outer(np.asarray(uv)[:,0],e1)+np.outer(np.asarray(uv)[:,1],e2)+ax*np.reshape(h,(-1,1))
+    t=np.linspace(0,2*np.pi,96,endpoint=False); V,N,F=sweep(pw(np.c_[np.cos(t),np.sin(t)]*.1880,.0),circ(.0138,16,.0155),up=ax,closed=True); o.add('wheelrim',V,N,F)
+    hub=Polygon([(-.098,.052),(.098,.052),(.082,-.050),(.050,-.078),(-.050,-.078),(-.082,-.050)]).buffer(.016,quad_segs=8)
+    def dome(d): return np.array([hub.buffer(-d,quad_segs=8).exterior.interpolate(a,normalized=True).coords[0] for a in np.linspace(0,1,90,endpoint=False)])
+    V,N,F=grid(np.stack([pw(dome(d),h) for d,h in((0,-.050),(0,-.022),(.0012,-.0165),(.004,-.0125),(.009,-.0095),(.018,-.0070),(.034,-.0050),(.050,-.0042))]),closed_v=True); N*=np.sign((N@ax).mean()); o.add('wheelrim',*orient(V,N,F)); flat(o,'wheelrim',Polygon(dome(.050)),pw,-.0042)
+    g=hub.buffer(-.0125); flat(o,'gap',g.difference(g.buffer(-.0012)),pw,-.0078)
     for sx in(-1,1):
-        for (u0,v0),(u1,v1) in(((.060,.018),(.182,.028)),((.052,-.030),(.142,-.118))):
-            p=pw(A3([(sx*u0,v0),(sx*(u0*.5+u1*.5),v0*.5+v1*.5),(sx*u1,v1)]),0)-ax*A3([.022,.014,.002])[:,None]; V,N,F=sweep(smoothline(p,.012),rrect(.034,.014,.005,2),up=ax); o.add('wheelrim',V,N,F)
-    for k in(-1.5,-.5,.5,1.5): a2=np.linspace(0,2*np.pi,24,endpoint=False); V,N,F=sweep(pw(np.c_[k*.0115+.0074*np.cos(a2),.0074*np.sin(a2)],-.0036),circ(.0009,6),up=ax,closed=True); o.add('chrome',V,N,F)
-    V,N,F=sweep(np.vstack([cw-ax*.030,cw-ax*.240]),circ(.040,20)); o.add('dash',V,N,F)
-    for sy,dz in((-1,.006),(1,.010)): p=smoothline(A3([cw-ax*.085+[0,sy*.030,0],cw-ax*.070+[0,sy*.090,dz],cw-ax*.055+[0,sy*.160,dz*2.]]),.015); V,N,F=sweep(p,rrect(.016,.011,.004,2),up=ax,scale=np.linspace(1,.8,len(p))); o.add('black',V,N,F)
-    # pedals
-    for y_ in(-.300,-.395,-.470): rbx(o,'black',(.640,y_,.360),(.018,.060 if y_<-.31 else .040,.075),.004,3,rot((0,1,0),-35))
+        for (u0,v0),(u1,v1),w0,w1 in(((.090,.012),(.180,.030),.060,.036),((.058,-.062),(.112,-.146),.050,.032)):
+            k=np.linspace(0,1,7)[:,None]; p=A3([sx*u0,v0])*(1-k)+A3([sx*u1,v1])*k; pp=pw(p,0)-ax*(.026*(1-sm(0,1,k))+.002); d=unit(A3([sx*(u1-u0),v1-v0])); side_=e1*-d[1]+e2*d[0]; loft(o,'wheelrim',pp,np.linspace(w0,w1,7),np.linspace(.024,.018,7),side=side_,n=28,e=3.2,cap=False)
+    for k in(-1.5,-.5,.5,1.5): a2=np.linspace(0,2*np.pi,32,endpoint=False); V,N,F=sweep(pw(np.c_[k*.0165+.0106*np.cos(a2),-.010+.0106*np.sin(a2)],-.0034),circ(.0012,8),up=ax,closed=True); o.add('chrome',V,N,F)
+    V,N,F=lathe([(.060,-.060),(.056,-.090),(.050,-.100),(.050,-.260)],ax,40); o.add('dash',V+cw,N,F); V,N,F=lathe([(.0,-.045),(.050,-.045),(.060,-.060)],ax,40); o.add('button',V+cw,N,F)
+    for sy,dz in((-1,.004),(1,.010)): p=smoothline(A3([cw-ax*.082+[0,sy*.040,0],cw-ax*.074+[0,sy*.090,dz],cw-ax*.066+[0,sy*.172,dz*2.2]]),.012); V,N,F=sweep(p,rrect(.020,.010,.004,3),up=ax,scale=np.interp(np.linspace(0,1,len(p)),[0,.6,.9,1],[.65,.85,1.1,.9])); o.add('button',V,N,F)
+    kl=lambda uv,h:cw-ax*.150+e1*.050+np.outer(np.asarray(uv)[:,0],ax)+np.outer(np.asarray(uv)[:,1],e2)+e1*np.reshape(h,(-1,1)); spin(o,'steel',[(0,.020),(.013,.020),(.015,.018),(.015,-.01)],kl,0,-.020,0,24); solid(o,'button',RR(0,-.020,.018,.030,.006),kl,.056,.004)
+    for y_,w in((-.225,.048),(-.350,.062),(-.480,.062)):
+        rbx(o,'button',(.655,y_,.385 if w>.05 else .365),(.016,w,.060 if w>.05 else .120),.005,3,rot((0,1,0),-32)); V,N,F=sweep(A3([(.640,y_,.40),(.585,y_,.56)]),rrect(.016,.008,.002,1)); o.add('steel',V,N,F)
     return o
 def tunnel():
-    o=M(); 
-    # console with gear lever and handbrake
-    x=np.array([.80,.92,1.05,1.20,1.36,1.52,1.60]); z=np.array([.560,.520,.492,.476,.470,.462,.430]); prof=lambda x,zt:np.c_[np.full(9,x),[-.125,-.112,-.104,-.096,0,.096,.104,.112,.125],[.300,.400,zt-.020,zt,zt+.002,zt,zt-.020,.400,.300]]; two(o,'dash',np.stack([prof(a,b) for a,b in zip(x,z)],0),(1.2,0,1.2)); two(o,'dash',np.stack([prof(1.60,.430),prof(1.602,.31)*[1,1,1]],0),(2.4,0,.6))
-    b=[(1.080,.055,.4900),(1.078,.046,.5200),(1.074,.034,.5450),(1.070,.022,.5650),(1.068,.012,.5780)]; G=np.stack([np.c_[c_+r*1.15*np.cos(t),r*np.sin(t),np.full(28,zz)] for c_,r,zz in b for t in [np.linspace(0,2*np.pi,28,endpoint=False)]],0); V,N,F=grid(G,closed_v=True); s=np.sign((N[:,1]*V[:,1]).mean()); o.add('wheelrim',*orient(V,N*s,F))
-    V,N,F=sweep(A3([(1.068,0,.560),(1.062,0,.640)]),circ(.0065,12)); o.add('steel',V,N,F); loft(o,'wheelrim',A3([(1.063,0,.628),(1.060,0,.650),(1.057,0,.672),(1.055,0,.686)]),[.026,.040,.045,.040],[.024,.036,.041,.036],n=24,e=2.3)
-    p=smoothline(A3([(1.475,.020,.478),(1.420,.020,.520),(1.330,.020,.552),(1.255,.020,.566)]),.012); V,N,F=sweep(p,circ(.0125,14),up=(0,1,0)); o.add('wheelrim',V,N,F)
-    # carpet, firewall, sides below the doors
+    o=M()
+    # console between the seats
+    x=np.array([.84,.93,1.05,1.20,1.36,1.52,1.66,1.70]); z=np.array([.590,.560,.505,.482,.474,.470,.462,.430]); prof=lambda x,zt:np.c_[np.full(13,x),[-.112,-.106,-.100,-.096,-.088,-.076,0,.076,.088,.096,.100,.106,.112],[.290,.400,zt-.040,zt-.012,zt-.002,zt,zt,zt,zt-.002,zt-.012,zt-.040,.400,.290]]; two(o,'dash',np.stack([prof(a,b) for a,b in zip(x,z)],0),(1.2,0,1.2)); two(o,'dash',np.stack([prof(1.70,.430),prof(1.712,.31)],0),(2.4,0,.6))
+    top_=lambda x0,z0:lambda uv,h:A3([x0,0,z0])+np.outer(np.asarray(uv)[:,1],[-1.,0,.06])+np.outer(np.asarray(uv)[:,0],[0,1.,0])+A3([0,0,1.])*np.reshape(h,(-1,1))
+    # gear lever: pleated boot, knob with the pattern of the gears
+    b=[(1.100,.066,.4990),(1.100,.062,.5060),(1.097,.050,.5180),(1.096,.053,.5230),(1.092,.040,.5380),(1.091,.043,.5430),(1.087,.030,.5600),(1.086,.033,.5650),(1.081,.020,.5850),(1.078,.013,.5960)]; t=np.linspace(0,2*np.pi,36,endpoint=False); V,N,F=grid(np.stack([np.c_[c_+r*1.15*np.cos(t),r*np.sin(t),np.full(36,zz)] for c_,r,zz in b],0),closed_v=True); s=np.sign((N[:,1]*V[:,1]).mean()); o.add('wheelrim',*orient(V,N*s,F)); solid(o,'button',RR(0,0,.150,.176,.030,6).difference(af.scale(DISC(0,0,.058,40),1,1.15)),top_(1.100,.4925),.0065,.002)
+    V,N,F=sweep(A3([(1.080,0,.585),(1.070,0,.662)]),circ(.0062,14)); o.add('steel',V,N,F); loft(o,'wheelrim',A3([(1.0705,0,.650),(1.069,0,.665),(1.067,0,.685),(1.065,0,.705),(1.064,0,.716)]),[.024,.032,.043,.047,.044],[.024,.032,.043,.047,.044],n=28,e=2.4)
+    kp=lambda uv,h:A3([1.0640,0,.7210])+np.outer(np.asarray(uv)[:,0],[0,1.,0])+np.outer(np.asarray(uv)[:,1],[-.99,0,-.09])+A3([-.09,0,.99])*np.reshape(h,(-1,1)); spin(o,'button',[(0,.0022),(.0150,.0018),(.0172,.0006),(.0180,-.004)],kp,0,0,0,32); flat(o,'mark',L_([[(-.0066,-.0042),(-.0066,.0042)],[(0,-.0042),(0,.0042)],[(.0066,-.0042),(.0066,.0042)],[(-.0066,0),(.0066,0)]],.0008),kp,.0026)
+    for t_,u,v in(('1',-.0066,.0076),('3',0,.0076),('5',.0066,.0076),('2',-.0066,-.0076),('4',0,-.0076),('R',.0066,-.0076)): say(o,kp,t_,u,v,.0038,.0026)
+    # tray, handbrake with its boot
+    tr_=top_(1.255,.4785); solid(o,'button',RR(0,0,.140,.090,.014,5).difference(RR(0,0,.128,.078,.010,5)),tr_,.0060,.002); flat(o,'gap',RR(0,0,.128,.078,.010,5),tr_,.0030)
+    p=smoothline(A3([(1.560,.022,.476),(1.500,.022,.512),(1.420,.022,.538),(1.335,.022,.552)]),.012); V,N,F=sweep(p,circ(.0135,18,.0150),up=(0,0,1.),scale=np.interp(np.linspace(0,1,len(p)),[0,.4,.5,.95,1],[.8,.85,1.05,1.0,.85])); o.add('wheelrim',V,N,F); V,N,F=sweep(A3([(1.336,.022,.552),(1.322,.022,.5535)]),circ(.0065,16)); o.add('button',V,N,F)
+    solid(o,'button',RR(.022,0,.060,.200,.018,5),top_(1.500,.4690),.0060,.002); loft(o,'wheelrim',A3([(1.575,.022,.470),(1.545,.022,.484),(1.505,.022,.505)]),[.052,.046,.034],[.050,.044,.034],n=20,e=2.6)
+    solid(o,'button',RR(0,0,.110,.060,.008),top_(1.655,.4630),.0050,.002)
+    # carpet, mats, firewall
     xs=np.array([.44,.50,.58,.70,1.00,1.60,1.95,2.02,2.45]); zf=np.array([.700,.560,.420,.318,.300,.300,.300,.330,.360]); y=np.linspace(-.790,.790,12); two(o,'carpet',np.stack([np.c_[np.full(12,a),y,np.full(12,b)] for a,b in zip(xs,zf)],0),(1.4,0,1.2)); two(o,'under',np.stack([np.c_[np.full(12,.440),y/.790*h,np.full(12,b)] for b,h in((.60,.755),(.78,.735),(.875,.670),(.893,.640))],0),(1.4,0,.8)); y7=np.linspace(-.695,.695,9); two(o,'under',np.stack([np.c_[np.full(9,a),y7,np.full(9,b)-.012*np.abs(y7/.695)**3] for a,b in((.500,.893),(.300,.880),(.020,.858))],0),(1.4,0,1.5))
+    fl=lambda uv,h:np.c_[np.asarray(uv)[:,1],np.asarray(uv)[:,0],np.full(len(uv),.300)+h]
+    for s in(-1,1): solid(o,'mat',RR(s*.400,.880,.430,.350,.040,6),fl,.007,.003); solid(o,'mat',RR(s*.390,1.840,.440,.220,.040,6),fl,.007,.003)
     return o
+# ---------- doors ----------
 def doors():
     o=M(); yi=lambda x,z:yb_(x,z)-.066
-    for x0,x1,xr in((.475,1.500,1.),(1.525,2.330,2.)):
-        x=np.linspace(x0,x1,22); zs=np.array([.300,.340,.420,.500,.560,.600,.640,.700,.780,.850,.900,.935,.950]); add=np.array([-.010,0,0,.004,.018,.034,.036,.012,.004,.002,.004,.010,.030]); add[-1]=.040; bl=belt(x)
-        G=np.stack([np.c_[x,yi(x,.70)-a_*1.0,np.where(z>.9,z+(bl-.9475)*(z-.9)/.05,z)] for z,a_ in zip(zs,add)],1); two(o,'dash',G,(x.mean(),0,.7))
-        # cloth insert, armrest, inner handle, speaker
-        xm=(x0+x1)/2; f=lambda u,v,h:np.c_[u,yi(u,.70)-.0045-h,v]; rcap(o,'seat',(xm,.775),(x1-x0)*.80,.120,.030,[(0,-.002),(.001,.0025),(.004,.0045),(.010,.0055)],f,5)
-        loft(o,'dash',np.c_[np.linspace(xm-.150,xm+.200,7),yi(np.linspace(xm-.150,xm+.200,7),.70)-.045,np.full(7,.625)],.030,[.040,.052,.056,.056,.056,.050,.038],side=(0,0,1.),n=20,e=3.)
-        rcap(o,'chrome',(x0+.16,.800),.100,.018,.006,[(0,.004),(.001,.010),(.004,.012)],f,3); 
-        if xr<2: rcap(o,'ink',(x0+.17,.455),.150,.150,.070,[(0,-.002),(.002,.006),(.008,.007)],f,8)
+    for x0,x1,frontd in((.475,1.500,True),(1.525,2.330,False)):
+        xi0,xi1=x0+(.430 if frontd else .070),x1-.085; xa0,xa1=(x0+.600,x1-.110) if frontd else (x0+.130,x1-.190)          # cloth insert, armrest
+        x=np.unique(np.round(np.r_[np.linspace(x0,x1,28),[a+d for a in(xi0,xi1) for d in(-.006,0,.006)],[a+d for a in(xa0,xa1) for d in(-.045,-.03,-.018,-.008,.004,.018)]],5)); zs=np.unique(np.round(np.r_[.300,.340,.400,.440,.470,.474,.480,.520,.555,np.linspace(.585,.665,13),.684,.690,.696,.74,.79,.844,.850,.856,.87,.885,.90,.915,.930,.942,.950],5))
+        def add(x,z):
+            a=-.010*(1-sm(.30,.34,z))+.020*box(z,.330,.470,.004)*box(x,x0+.06,x1-.12,.012)*1.0+.006*sm(.476,.52,z)                    # map pocket
+            a=a+.052*box(x,xa0,xa1,.030)*sm(.580,.622,z)*(1-sm(.634,.668,z))+.010*sm(.52,.60,z)*(1-sm(.655,.690,z))                    # armrest
+            a=a-.0035*box(z,.690,.850,.0035)*box(x,xi0,xi1,.004)+.016*sm(.852,.895,z)-.006*sm(.925,.945,z); return a
+        X,Z=np.meshgrid(x,zs,indexing='ij'); A=add(X,Z); bl=belt(x)[:,None]; Zt=np.where(Z>.9,Z+(bl-.9475)*(Z-.9)/.05,Z); G=np.stack([X,yi(x,.70)[:,None]-A,Zt],2)
+        last=G[:,-1:].copy(); last[:,:,1]+=.050; last[:,:,2]+=.002; G=np.concatenate([G,last],1); V,N,F=grid(G); N*=-np.sign(N[:,1].mean()) if N[:,1].mean()>0 else 1.; c=V[F].mean(1); ins=(c[:,0]>xi0)&(c[:,0]<xi1)&(c[:,2]>.690)&(c[:,2]<.850)
+        o.add('cloth',*orient(V,N,F[ins])); low=(c[:,2]<.335)&~ins; o.add('carpet',*orient(V,N,F[low])); o.add('dash',*orient(V,N,F[~ins&~low]))
+        f=lambda uv,h:np.c_[np.asarray(uv)[:,0],yi(np.asarray(uv)[:,0],.70)-add(np.asarray(uv)[:,0],np.asarray(uv)[:,1])-np.ravel(h),np.asarray(uv)[:,1]]; at=lambda u,v:(lambda b:lambda uv,h:np.c_[b[0]+np.asarray(uv)[:,0],np.full(len(uv),b[1])-np.ravel(h),b[2]+np.asarray(uv)[:,1]])(f([[u,v]],0)[0])
+        # inner handle in its cup
+        hx=x0+(.560 if frontd else .170); p=at(hx,.772); solid(o,'button',RR(0,0,.128,.050,.014,5),p,.0050,.002); flat(o,'gap',RR(.004,0,.106,.034,.010,5),p,.0053); solid(o,'handle',RR(-.004,.002,.090,.017,.006,4),p,.0170,.0040)
+        # window winder
+        wx=(xa0+.045 if frontd else xa0+.05); p=at(wx,.560); spin(o,'button',[(0,.020),(.013,.020),(.018,.016),(.024,.004),(.026,0)],p,0,0,0,28); arm=af.rotate(RR(.045,0,.105,.019,.0095,6),28,origin=(0,0)); solid(o,'button',arm,lambda uv,h,p=p:p(uv,np.asarray(h)+.016),.009,.003); e=A3([.088*np.cos(np.radians(28)),.088*np.sin(np.radians(28))]); spin(o,'button',[(0,.030),(.009,.030),(.0115,.027),(.010,.002),(.009,0)],p,e[0],e[1],.024,20)
+        # lock pin
+        zz=belt(np.array([x1-.10]))[0]; c=A3([x1-.10,float(yi(np.array([x1-.10]),.70)[0])-.004,zz]); V,N,F=lathe([(0,.034),(.0036,.034),(.0046,.031),(.0040,.0),(.0075,.0),(.0080,-.004)],(0,0,1.),18); o.add('button',V+c,N,F)
+        if frontd:                                    # loudspeaker, mirror adjuster
+            p=at(x0+.490,.575); solid(o,'button',RR(0,0,.150,.150,.022,6),p,.0070,.003); hol=unary_union([RR(0,k*.0125,.122,.0050,.002,2) for k in range(-5,6)]); flat(o,'gap',hol,p,.0073)
+            p=at(x0+.500,.880); spin(o,'button',[(0,.018),(.006,.018),(.0075,.015),(.0065,.006),(.015,.003),(.017,0)],p,0,0,0,24)
     return o
 def sides():
     o=M(); y=lambda x:yb_(x,.70)-.066
     # B pillar foot and the panel beside the rear seat
     zz=np.array([.290,.40,.60,.80,.90,.965]); xs=np.array([1.462,1.470,1.545,1.555]); d=np.array([0,.034,.034,0]); two(o,'dash',np.stack([np.c_[np.full(6,x),np.full(6,y(x)+.004-dd)-.02*(zz>.95),zz] for x,dd in zip(xs,d)],0),(1.5,0,.7))
-    xs=np.array([2.250,2.325,2.360,2.450,2.600,2.800,2.960]); q=np.array([.700,.690,.660,.652,.645,.640,.620]); zz=np.array([.290,.420,.560,.750,.900,.955,.992]); two(o,'dash',np.stack([np.c_[np.full(7,x),np.minimum(w+np.array([0,0,0,.004,.012,.022,.040]),y(x)+.03),zz+(zz>.94)*(belt(x)-.985)] for x,w in zip(xs,q)],0),(1.8,0,.8)); return o
+    xs=np.array([2.250,2.325,2.360,2.450,2.600,2.800,2.960]); q=np.array([.700,.690,.660,.652,.645,.640,.620]); zz=np.array([.290,.420,.560,.750,.900,.955,.992]); two(o,'dash',np.stack([np.c_[np.full(7,x),np.minimum(w+np.array([0,0,0,.004,.012,.022,.040]),y(x)+.03),zz+(zz>.94)*(belt(x)-.985)] for x,w in zip(xs,q)],0),(1.8,0,.8))
+    # the rear wheel housing reaches into the cabin: cover it
+    from wheels import liners
+    for (n_,m_),l in liners().p.items():
+        for V,N,F in l:
+            F=F[(V[F][:,:,0]>1.9).all(1)]
+            if len(F): away=vnormals(V,F); c=A3([2.612,.80,.302]); away*=np.sign(((V-c)*away).sum(1,keepdims=True)); i,g=np.unique(F,return_inverse=True); o.add('seat',*orient((V+away*.006)[i],away[i],g.reshape(-1,3)))
+    return o
 yb_=lambda x,z: S.W(x)+S.S(z)
 def upper():
     o=M(); 
@@ -140,11 +264,15 @@ def upper():
     # rear quarter trim between side glass and rear screen
     a=resample(DLf[(DLf[:,0]>2.16)&(DLf[:,2]<1.335)],.03); b=resample(BLs[::-1],.03); m=14; a=a[np.linspace(0,len(a)-1,m).astype(int)]; b=b[np.linspace(0,len(b)-1,m).astype(int)]; G=np.stack([a*(1-t)+b*t for t in(0,.35,.7,1.)],1); G=G-S.grad(up,G.reshape(-1,3)).reshape(G.shape)*.030; two(o,'headliner',G,(1.9,0,1.05))
     # parcel shelf
-    xs=np.linspace(2.590,2.965,6); y=np.linspace(-1,1,15); G=np.stack([np.c_[np.full(15,x)-.03*np.abs(y)**2*(x-2.59)/.37,y*np.interp(x,[2.59,2.965],[.660,.600]),np.full(15,.962)+.004*(x-2.59)/.37] for x in xs],0); two(o,'carpet',G,(2.0,0,1.3))
+    xs=np.linspace(2.590,3.020,7); y=np.linspace(-1,1,15); G=np.stack([np.c_[np.full(15,x)-.09*np.abs(y)**2*(x-2.59)/.43,y*np.interp(x,[2.59,2.965],[.660,.610]),np.full(15,.962)+.004*(x-2.59)/.37] for x in xs],0); two(o,'carpet',G,(2.0,0,1.3))
+    # dark curtain under the front edge of the boot lid
+    e=LDF[::12]; e=np.vstack([e[::-1]*[1,-1,1],e[1:]]); two(o,'under',np.stack([e+[.012,0,-.003],e+[.012,0,-.110]],0),(2.0,0,1.0))
     for s in(-1,1): f=lambda u,v,h:np.c_[v+2.78,u+s*.42,np.full(len(u),.965)+h]; rcap(o,'dash',(0,0),.170,.170,.080,[(0,0),(.002,.008),(.006,.010)],f,8)
     return o
 def bits():
     o=M(); 
+    # reading lamp behind the mirror
+    c=top(up,np.array([[1.215,0.]]))[0]-[0,0,.032]; pr_=lambda uv,h:c+np.outer(np.asarray(uv)[:,1],[1.,0,.10])+np.outer(np.asarray(uv)[:,0],[0,1.,0])-A3([0,0,1.])*np.reshape(h,(-1,1)); solid(o,'headliner',RR(0,0,.190,.080,.016,5),pr_,.012,.004); solid(o,'plate',RR(-.030,0,.090,.050,.008,4),pr_,.0150,.002); solid(o,'button',RR(.050,0,.020,.030,.004,3),pr_,.0155,.002)
     # interior mirror, sun visors, grab handles
     p=A3([1.0350,0,1.2550]); R=rot((0,1,0),12); rbx(o,'dash',p,(.030,.245,.062),.014,5,R); q=p+R@A3([.0156,0,0]); V=np.array([(0,-.112,-.024),(0,.112,-.024),(0,.112,.024),(0,-.112,.024)])@R.T+q; o.add('mirror',*orient(V,np.tile(R@A3([1.,0,0]),(4,1)),np.array([(0,1,2),(0,2,3)]))); V,N,F=sweep(A3([(1.030,0,1.262),(1.030,0,1.305)]),circ(.009,12)); o.add('dash',V,N,F)
     for s in(-1,1): 

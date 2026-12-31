@@ -89,8 +89,22 @@ const groups = {
     for (const width of [360, 400, 720]) {
       const p = await open({ viewport: { width, height: 740 } }); await ready(p); await p.click('summary');
       const s = await p.evaluate(() => [document.documentElement.scrollWidth <= innerWidth, [...document.querySelectorAll('button:not([hidden])')].filter(b => b.offsetParent).map(b => [b.id, b.getBoundingClientRect()]).filter(([, r]) => r.width < 44 || r.height < 44 || r.right > innerWidth + .5 || r.left < -.5).map(([id]) => id)]);
-      ok('no sideways scroll at ' + width, s[0]); ok('keys are large enough at ' + width, !s[1].length, s[1].join()); clean(p, 'layout ' + width); await p.context().close();
+      ok('no sideways scroll at ' + width, s[0]); ok('keys are large enough at ' + width, !s[1].length, s[1].join());
+      await p.click('summary'); await p.click('#view-cabin'); await wait(p, 600); ok('cabin keys fit at ' + width, await p.evaluate(() => [...document.querySelectorAll('#seats button')].every(b => { const r = b.getBoundingClientRect(); return r.width >= 44 && r.height >= 44 && r.right <= innerWidth && b.scrollWidth <= b.clientWidth; }))); clean(p, 'layout ' + width); await p.context().close();
     }
+  },
+  async cabin() {
+    const p = await open({ viewport: { width: 400, height: 500 } }); await ready(p); await p.click('#view-cabin'); await wait(p, 700);
+    ok('views of the cabin appear', await p.isVisible('#seats') && !await p.isVisible('#paints') && await p.locator('#seats button').count() === 5);
+    for (const v of ['dials', 'console', 'seats', 'cabin']) {
+      await p.click('#seat-' + v); await wait(p, 600); const c = await cam(p);
+      ok('cabin view ' + v, await pressed(p, '#seat-' + v) && await pressed(p, '#view-cabin') && c.d < .2 && Math.abs(c.c[2]) < .6, `fov ${c.fov.toFixed(0)}`);
+    }
+    const a = await cam(p); await p.mouse.move(200, 200); for (let i = 0; i < 8; i++) { await p.mouse.wheel(0, -240); await wait(p, 40); } await wait(p, 900);
+    const b = await cam(p); ok('wheel looks closer in the cabin', b.fov < a.fov * .7 && Math.hypot(...b.c.map((v, i) => v - a.c[i])) < .12, `${a.fov.toFixed(0)} -> ${b.fov.toFixed(0)}`);
+    await p.click('#seat-top'); await wait(p, 700); const t = await cam(p); ok('view from above, open top', t.c[1] > 2 && t.fov < 76, t.d.toFixed(1));
+    await drag(p, [200, 200], [260, 200]); const u = await cam(p); ok('open car can be turned', Math.abs(u.az - t.az) > 10 && await pressed(p, '#view-cabin') && await p.isVisible('#seats'), turned(t, u));
+    await p.click('#view-side'); await wait(p, 700); ok('back outside', await p.isVisible('#paints') && !await p.isVisible('#seats') && (await cam(p)).c[1] < 2); clean(p, 'cabin');
   },
   async touch() {
     const p = await open({ viewport: { width: 360, height: 640 }, hasTouch: true, isMobile: true }); await ready(p);

@@ -111,12 +111,23 @@ const SPEC = {
   reflector: { color: '#e2e6e9', metalness: 1, roughness: .14, flutes: .30 },
   plate:     { color: '#ecece8', roughness: .38 },
   ink:       { color: '#0b0b0c', roughness: .5 },
-  seat:      { color: '#4a505c', roughness: .96, inside: 1 },
-  dash:      { color: '#3a3d42', roughness: .74, inside: 1 },
-  wheelrim:  { color: '#2a2b2e', roughness: .58, inside: 1 },
-  carpet:    { color: '#34373d', roughness: 1, inside: 1 },
-  headliner: { color: '#bdbab1', roughness: 1, inside: 1.9 },
-  screen:    { color: '#16301f', roughness: .2, inside: 1 },
+  // cabin; inside = share of the light that finds its way into corners, weave and grain = surface drawn by the shader
+  seat:      { color: '#494b50', roughness: .96, inside: 1, weave: 1 },
+  cloth:     { color: '#5b5e64', roughness: 1, inside: 1, weave: 2 },
+  dash:      { color: '#393a3d', roughness: .72, specularIntensity: .7, inside: 1, grain: 1 },
+  button:    { color: '#1f2022', roughness: .50, inside: 1 },
+  strip:     { color: '#2c2d30', roughness: .32, inside: 1 },
+  handle:    { color: '#1b1c1e', roughness: .38, inside: 1 },
+  face:      { color: '#141517', roughness: .70, inside: 1 },
+  mark:      { color: '#f0efe9', roughness: .60, inside: 1 },
+  lcd:       { color: '#7a3508', roughness: .60, inside: 1, emissive: '#ff7a1e', emissiveIntensity: .55 },
+  cold:      { color: '#4f8fe0', roughness: .60, inside: 1 },
+  belt:      { color: '#1d1e20', roughness: .90, inside: 1 },
+  mat:       { color: '#2b2d31', roughness: 1, inside: 1, weave: 1 },
+  wheelrim:  { color: '#242527', roughness: .58, inside: 1, grain: 1 },
+  carpet:    { color: '#303236', roughness: 1, inside: 1, weave: 1 },
+  headliner: { color: '#bdbab1', roughness: 1, inside: 1, weave: 1 },
+  screen:    { color: '#1a0d06', roughness: .2, inside: 1 },
   needle:    { color: '#ff3b14', roughness: .6, inside: 1 },
 };
 
@@ -168,20 +179,40 @@ function glow(T) {
 }
 
 export function dress(T, root, floorMap) {
-  const made = {}, shared = { floorMap: { value: floorMap }, lift: { value: 0 } };
+  const made = {}, shared = { floorMap: { value: floorMap }, lift: { value: 0 }, cut: { value: 9 } };
   const make = name => {
-    const { glass, lamp, flutes, inside, ...props } = SPEC[name] || { color: '#ff00ff' };
+    const { glass, lamp, flutes, inside, weave, grain, ...props } = SPEC[name] || { color: '#ff00ff' };
     const m = new T.MeshPhysicalMaterial(props); m.name = name;
     if (glass !== undefined) { m.transparent = true; m.opacity = glass; m.depthWrite = false; }
-    if (name === 'under' || name === 'paint' || name === 'black') m.side = T.DoubleSide;   // these are seen from inside too
-    const kind = [name === 'paint' && 'paint', lamp, flutes && 'flutes', glass !== undefined && 'glass'].filter(Boolean).join() || 'plain';
+    if (name === 'under' || name === 'paint' || name === 'black' || name === 'headliner') m.side = T.DoubleSide;   // these are seen from inside too
+    const kind = [name === 'paint' && 'paint', lamp, flutes && 'flutes', glass !== undefined && 'glass', weave && 'weave', grain && 'grain'].filter(Boolean).join() || 'plain';
     m.customProgramCacheKey = () => kind;                 // materials with the same edits share one program
     m.onBeforeCompile = s => {
-      Object.assign(s.uniforms, shared, { inside: { value: inside || 0 }, rib: { value: flutes || 0 } });
+      Object.assign(s.uniforms, shared, { inside: { value: inside || 0 }, weave: { value: weave || 0 }, stays: { value: name === 'seat' || name === 'cloth' ? 9 : inside && name !== 'headliner' && name !== 'belt' ? 1.02 : 0 }, rib: { value: flutes || 0 } });
       s.vertexShader = s.vertexShader
         .replace('#include <common>', '#include <common>\nattribute vec3 color; varying float vAO; varying vec3 vWP;')
         .replace('#include <project_vertex>', '#include <project_vertex>\nvAO = color.r; vWP = (modelMatrix * vec4(transformed, 1.)).xyz;');
-      let f = s.fragmentShader.replace('#include <common>', '#include <common>\nvarying float vAO; varying vec3 vWP; uniform sampler2D floorMap; uniform float lift, inside, rib; float lampGlow = 1.;');
+      let f = s.fragmentShader.replace('#include <common>', '#include <common>\nvarying float vAO; varying vec3 vWP; uniform sampler2D floorMap; uniform float lift, inside, rib, weave, cut, stays; float lampGlow = 1.;');
+      // open top: everything above the window line is left out, except the seats, the wheel, the outside mirrors and the wipers
+      f = f.replace('#include <clipping_planes_fragment>', '#include <clipping_planes_fragment>\nfloat cutAt = cut + .0285 * (vWP.x + .22); if (vWP.y > max(cutAt - (inside > 0. ? .035 : 0.), cut < 1.2 ? stays : 0.) && abs(vWP.z) < .76 - (vWP.y - .955) * .45 && vWP.x > -.74) discard;');
+      // woven cloth and grained plastic, fading out before they can shimmer
+      if (weave || grain) f = f.replace('#include <common>', `#include <common>
+        float h3(vec3 p){ p = fract(p * .3183099 + .1); p *= 17.; return fract(p.x * p.y * p.z * (p.x + p.y + p.z)); }
+        float n3(vec3 x){ vec3 i = floor(x), f = fract(x); f = f * f * (3. - 2. * f);
+          return mix(mix(mix(h3(i), h3(i + vec3(1,0,0)), f.x), mix(h3(i + vec3(0,1,0)), h3(i + vec3(1,1,0)), f.x), f.y), mix(mix(h3(i + vec3(0,0,1)), h3(i + vec3(1,0,1)), f.x), mix(h3(i + vec3(0,1,1)), h3(i + vec3(1,1,1)), f.x), f.y), f.z); }`);
+      if (grain) f = f.replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
+        { vec3 q = vWP * 1000.; float w = clamp(1.4 - length(fwidth(q)) * .9, 0., 1.);
+          if (w > 0.) { float a = n3(q); vec3 g = vec3(n3(q + vec3(.35,0,0)), n3(q + vec3(0,.35,0)), n3(q + vec3(0,0,.35))) - a; normal = normalize(normal - (viewMatrix * vec4(g, 0.)).xyz * .38 * w); } }`);
+      if (weave) f = f.replace('#include <color_fragment>', `#include <color_fragment>
+        { // along the cloth: across the car, and up or back, whichever lies in the surface
+          vec3 n = abs(normalize(cross(dFdx(vWP), dFdy(vWP)))); vec2 q = abs(vWP.z) > .68 ? vWP.xy : vec2(vWP.z, n.y > .75 ? vWP.x : vWP.y);
+          vec2 t = q * 6.2832 / .0022; float w = clamp(1.5 - max(fwidth(t.x), fwidth(t.y)) * .5, 0., 1.);
+          float thread = 1. + .16 * w * sin(t.x) * sin(t.y) + .10 * (n3(vWP * 300.) - .5) * clamp(1.5 - length(fwidth(vWP)) * 300., 0., 1.);
+          diffuseColor.rgb *= thread;
+          if (weave > 1.5) { // short slanted dashes in two tones
+            vec2 c = q / vec2(.017, .017); c.x += .5 * mod(floor(c.y), 2.); vec2 e = fract(c) - .5; e.x -= e.y * .45; vec2 a = fwidth(c) + .02; float far_ = clamp(1.6 - max(a.x, a.y) * 2.2, 0., 1.);
+            float d = smoothstep(.10 + a.x, .10 - a.x, abs(e.x)) * smoothstep(.34 + a.y, .34 - a.y, abs(e.y)); float odd = mod(floor(c.x) + floor(c.y * .5), 2.);
+            diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * mix(vec3(.42, .45, .52), vec3(1.55, 1.50, 1.45), odd), d * far_ * .85); } }`);
       // vertical ribs of the headlamp glass: they bend both the reflection on the glass and the view of the mirror behind it
       if (flutes) f = f.replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
         { float w = vWP.z * 6.2832 / .0090, soft = clamp(1.7 - fwidth(w) * .55, 0., 1.);
@@ -199,7 +230,7 @@ export function dress(T, root, floorMap) {
         if (!gl_FrontFacing) material.clearcoat = 0.;`);
       // baked occlusion for ambient light, plus the car's own shadow in the floor it reflects
       f = f.replace('#include <aomap_fragment>', `
-        float ao = mix(vAO, 1., (.10 + lift) * inside);
+        float ao = inside > 0. ? mix(pow(vAO, mix(1., .72, lift)), 1., .06 + .05 * lift) : vAO;
         vec3 Rw = inverseTransformDirection(reflect(-geometryViewDir, geometryNormal), viewMatrix);
         float fl = 1.;
         if (Rw.y < -.02) { vec3 h = vWP + Rw * (-vWP.y / Rw.y); vec2 u = vec2((h.x + 3.4) / 6.8, (2.2 - h.z) / 4.4);
@@ -212,6 +243,9 @@ export function dress(T, root, floorMap) {
         #ifdef USE_CLEARCOAT
           clearcoatSpecularIndirect *= saturate(ao * 1.6) * fl;
         #endif`);
+      // the film curve swallows dark tones: undo that in the cabin, or grey plastic turns black and blue
+      if (inside) f = f.replace('#include <opaque_fragment>', `#include <opaque_fragment>
+        if (lift > 0.) { vec3 c = gl_FragColor.rgb * toneMappingExposure; float m = min(c.r, min(c.g, c.b)); gl_FragColor.rgb = (c + (m < .04 ? .4 * sqrt(max(m, 0.)) - m : .04)) / toneMappingExposure; }`);
       // glass: reflections stay bright although the pane itself is see-through
       if (glass !== undefined) f = f.replace('#include <opaque_fragment>', `
         vec3 spec = totalSpecular; float sa = clamp(max(max(spec.r, spec.g), spec.b), 0., 1.);
@@ -225,10 +259,12 @@ export function dress(T, root, floorMap) {
   made.setPaint = p => { made.paint.color.set(p.color); made.paint.metalness = p.metal; made.paint.roughness = p.rough; };
   made.setLights = on => {
     const set = (n, c, i) => { if (made[n]) { made[n].emissive.set(on ? c : '#000'); made[n].emissiveIntensity = i; } };
-    set('reflector', '#ffeccb', 1.1); set('lens', '#fff3dc', .7); set('lensred', '#ff0a10', .75); made.glow.visible = on;
+    set('reflector', '#ffeccb', 1.1); set('lens', '#fff3dc', .7); set('lensred', '#ff0a10', .75);
+    set('mark', '#ffb070', .55); set('needle', '#ff3010', .9); set('cold', '#4f8fe0', .5); made.lcd.emissiveIntensity = on ? 1.1 : .55; made.glow.visible = on;
   };
   made.glow = glow(T); root.add(made.glow);
-  made.setInside = on => { shared.lift.value = on ? .22 : 0; return on ? 1.9 : 1; };   // returns the exposure to use
+  made.setInside = on => { shared.lift.value = on ? 1 : 0; return on ? 2 : 1; };   // returns the exposure to use
+  made.setCut = y => { shared.cut.value = y; };
   made.setPaint(PAINTS[0]);
   return made;
 }
