@@ -24,6 +24,7 @@ G={ # DIN-like glyphs, height 1, stroke .15, advance width
 '5':(.56,[[(.48,.925),(.14,.925),(.10,.52)]+arc(.265,.32,.215,.245,130,-155)]),
 '6':(.56,[arc(.28,.315,.205,.24,0,360,40),[(.075,.315)]+arc(.42,.36,.345,.56,176,100)]),
 '7':(.54,[[(.04,.925),(.47,.925),(.20,0)]]),
+'T':(.52,[[(.02,.925),(.50,.925)],[(.26,.925),(.26,0)]]),'O':(.62,[rrl(.075,.075,.545,.925,.23)]),'V':(.60,[[(.04,1.0),(.27,.05),(.33,.05),(.56,1.0)]]),'b':(.52,[[(.075,0),(.075,1.0)],rrl(.075,.075,.445,.625,.17)]),'a':(.50,[rrl(.06,.075,.425,.625,.17),[(.425,0),(.425,.70)]]),'r':(.36,[[(.075,0),(.075,.70)],[(.075,.42)]+arc(.25,.42,.175,.205,180,70)]),
 'R':(.60,[[(.075,.0),(.075,1.0)],[(.075,.925),(.30,.925)]+arc(.30,.71,.20,.215,90,-90)+[(.075,.495)],[(.30,.495),(.53,0)]]),
 'C':(.58,[arc(.30,.50,.225,.425,50,310)]),'F':(.50,[[(.075,0),(.075,.925),(.47,.925)],[(.075,.50),(.41,.50)]]),
 'H':(.60,[[(.075,0),(.075,1.0)],[(.525,0),(.525,1.0)],[(.075,.51),(.525,.51)]]),'/':(.40,[[(.03,-.08),(.37,1.0)]]),
@@ -61,6 +62,7 @@ def lid_place(y0=0,z0=0):
         uv=np.asarray(uv,float); P=rear(lo,np.c_[uv[:,0]+y0,uv[:,1]+z0]); n=S.grad(lo,P); return P+n*np.reshape(h,(-1,1)) if np.ndim(h) else P+n*h
     return f
 def badges():
+    if C4: return badges100()
     o=M(); c=CAMERA; o0=np.array([500.,245.])
     def L(px): p=o0+np.asarray(px,float)/7.; C_,D_=rays(c,p[:,0],p[:,1]); P=S.cast(lo,np.broadcast_to(C_,D_.shape)+D_*.6,D_,0,3.2,200); return P[:,1:]
     A=[[(292,306),(208,412),(118,497)],[(243,316),(303,303),(388,378),(482,434)],[(196,447),(320,428),(445,404)]]
@@ -82,17 +84,25 @@ def badges():
     for k in(-1.5,-.5,.5,1.5):
         a=np.linspace(0,2*np.pi,48,endpoint=False); P=f(np.c_[k*.0412+.0268*np.cos(a),.9205+.0268*np.sin(a)],0.); N=S.grad(lo,P); h=np.linspace(0,np.pi,6); prof=np.r_[np.c_[.0033*np.cos(h),.0008+.0034*np.sin(h)],[(-.0033,-.002),(.0033,-.002)]]; V,Nn,F=sweep(P,prof,up=N,closed=True); o.add('chrome',V,Nn,F)
     return o
+def badges100():
+    o=M(); f=lid_place()
+    for t,y,h,wx in(('100',-.5050,.0290,1.35),('2.8 E',.4900,.0235,1.55)): solid(o,'chrome',text(t,h,w=.17,gap=.13,wx=wx),lid_place(y,.9080),.0034,.0010)
+    for k in(-1.5,-.5,.5,1.5):      # the change of shape is nearly even here, so the rings stay round
+        a=np.linspace(0,2*np.pi,48,endpoint=False); P=f(np.c_[k*.0412+.0268*np.cos(a),.9205+.0268*np.sin(a)],0.); N=S.grad(lo,P); h=np.linspace(0,np.pi,6); prof=np.r_[np.c_[.0033*np.cos(h),.0008+.0034*np.sin(h)],[(-.0033,-.002),(.0033,-.002)]]; V,Nn,F=sweep(P,prof,up=N,closed=True); o.add('chrome',V,Nn,F)
+    return o
 # ---- number plates ----
+NUMBER='C4 1991' if C4 else 'B4 1993'
 def plates():
-    o=M(); 
+    whole=M(); 
     def plate(c,ex,ey,ez,t):
+        o=M(); at=c
         c,ex,ey,ez=[np.array(v,float) for v in(c,ex,ey,ez)]; f=lambda u,v,h:c+np.outer(u,ex)+np.outer(v,ey)+ez*h
         rcap(o,'black',(0,0),.5260,.1160,.0110,[(0,-.012),(0,-.0015),(.0010,-.0004),(.0040,-.0004)],f); rcap(o,'plate',(0,0),.5200,.1100,.0095,[(0,-.001),(.0001,.0009),(.0008,.0014),(.0030,.0014)],f)
         pl=lambda uv,h:c+np.outer(uv[:,0],ex)+np.outer(uv[:,1],ey)+ez*(.0014+h)
         r=Polygon(rrect(.5080,.0980,.0070,5)); solid(o,'ink',r.difference(Polygon(rrect(.5030,.0930,.0050,5))),pl,.0004)
         g=text(t,.0720,w=.150,gap=.16); from shapely import affinity as af; b=g.bounds; solid(o,'ink',af.translate(g,0,-(b[1]+b[3])/2),pl,.0006)
-        for x in(-.215,.215): pass
-    s=unit(np.array([.075,0,1.])) ; plate((3.5030,0,.7860),(0,1,0),(-.045,0,.999),(.999,0,.045),'B4 1993'); plate((-.9235,0,.4640),(0,-1,0),(0.02,0,.9998),(-.9998,0,.02),'B4 1993'); return o
+        whole.merge(keep(o,at))
+    s=unit(np.array([.075,0,1.])) ; plate((3.5030,0,.7860),(0,1,0),(-.045,0,.999),(.999,0,.045),NUMBER); plate((-.9235,0,.4580 if C4 else .4640),(0,-1,0),(0.02,0,.9998),(-.9998,0,.02),NUMBER); return whole
 # ---- wipers, washer jets, antenna ----
 def wipers():
     o=M(); f=lambda x,y,h: (lambda P:P+S.grad(up,P)*np.reshape(np.broadcast_to(h,(len(P),)),(-1,1)))(top(up,np.c_[np.atleast_1d(x),np.atleast_1d(y)]))
@@ -105,8 +115,8 @@ def wipers():
         # yokes: one long bridge and two short ones
         for a,b,hh,wd in((5,18,.0165,.0090),(2,8,.0115,.0078),(15,21,.0115,.0078)):
             s_=np.linspace(0,1,9); yy=np.interp(s_,[0,1],[y[a],y[b]]); xx=np.interp(yy,y,x); V,N,F=sweep(f(xx,yy,.0095+(hh-.0095)*np.sin(np.pi*s_)**.5),rrect(wd,.0045,.0015,1),up=S.grad(up,top(up,np.c_[xx,yy]))); o.add('black',V,N,F)
-    for y in(-.262,.262):
-        p=top(lo,np.array([[.2060,y]]))[0]; P,F=rbox((.026,.017,.013),.0055,4); P,N,F=soft(P,F); o.add('black',P+p+[0,0,.0035],N,F)
+    for y in((-.150,.150) if C4 else (-.262,.262)):
+        p=top(lo,np.array([[.1150 if C4 else .2060,y]]))[0]; P,F=rbox((.026,.017,.013),.0055,4); P,N,F=soft(P,F); o.add('black',P+p+[0,0,.0035],N,F)
     p=top(bd,np.array([[3.0350,-.6850]]))[0]; V,N,F=lathe([(0,.0220),(.0030,.0215),(.0042,.0190),(.0050,.0120),(.0105,.0060),(.0135,.0020),(.0140,-.006)],unit(np.array([.10,-.25,1.])),24); o.add('black',V+p,N,F); V,N,F=lathe([(0,.0330),(.0022,.0325),(.0026,.0300),(.0026,.0200)],unit(np.array([.10,-.25,1.])),16); o.add('chrome',V+p,N,F)
     return o
 JOBS={'badges':badges,'plates':plates,'wipers':wipers}

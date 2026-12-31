@@ -4,7 +4,7 @@ import { buildStreet, EDGE, lane } from './street.js';
 import { vehicles, traffic } from './traffic.js';
 
 const SUN = [.45, .74, .52], SKYLINE = '#cfd8de';           // towards the sun, in the car's space: behind, up, left
-const CAR = { l: 4.48, w: 1.72, h: 1.40 }, START = 236;
+const START = 236;
 const clamp = (v, a, b) => Math.min(b, Math.max(a, v)), ease = (k, dt) => 1 - Math.exp(-k * dt);
 export const CAMERAS = [{ id: 'chase', name: 'Сзади' }, { id: 'cabin', name: 'Из салона' }, { id: 'nose', name: 'С капота' }];
 
@@ -55,7 +55,7 @@ function shades(T, renderer) {
   return bake;
 }
 
-export async function createDrive(T, { renderer, root, mats, settle }) {
+export async function createDrive(T, { renderer, root, mats, car, settle }) {
   const scene = new T.Scene(), camera = new T.PerspectiveCamera(60, 1, .2, 1100), town = { value: new T.Vector4(0, 24, -22, 1) }, time = { value: 0 }, shared = { town, time, noiseMap: { value: noise(T) } };
   const { picture, env } = sky(T, renderer); scene.background = picture; scene.environment = env; scene.environmentIntensity = .92; scene.fog = new T.FogExp2(SKYLINE, .0021);
   await settle();
@@ -73,17 +73,24 @@ export async function createDrive(T, { renderer, root, mats, settle }) {
   const shadowAt0 = sun.shadow.matrix.clone(), slide = new T.Matrix4(); await settle();
 
   // ---------- the car: body on springs, wheels that roll and steer ----------
-  const home = root.parent, body = new T.Group(), node = n => root.getObjectByName(n), bake = shades(T, renderer);
-  for (const n of ['body', 'left', 'right', 'steer', 'rev', 'speed']) body.add(node(n)); body.add(mats.glow); root.add(body);
-  const wheels = ['wheelFL', 'wheelFR', 'wheelRL', 'wheelRR'].map(n => { const w = node(n), pivot = new T.Group(), spin = new T.Group(); pivot.position.copy(w.position); w.position.set(0, 0, 0); root.add(pivot); pivot.add(spin); spin.add(w); return { pivot, spin, front: n[5] === 'F' }; });
-  const fine = []; root.traverse(o => { if (o.isMesh && ['mark', 'cold', 'lcd', 'face', 'button', 'strip', 'screen', 'handle', 'needle', 'gap_'].includes(o.material.name)) fine.push(o); });      // too small to be seen from outside
-  const about = (o, at, axis) => { const A = new T.Vector3(...at), X = new T.Vector3(...axis).normalize(), q = new T.Quaternion(); return a => { q.setFromAxisAngle(X, a); o.quaternion.copy(q); o.position.copy(A).sub(p.copy(A).applyQuaternion(q)); }; };
-  const FACE = [.9678, -.2516, 0], rim = about(node('steer'), [-.198, .800, .365], [.900, .436, 0]), rev = about(node('rev'), [-.375, .9037, .437], FACE), dial = about(node('speed'), [-.375, .9037, .293], FACE);
-  const cast = bake(root, SUN, CAR.l, CAR.w, CAR.h), shade = new T.Mesh(cast.geometry, cast.material); shade.receiveShadow = true; shade.position.y = .012; shade.visible = false; root.add(shade);
+  const rigs = new Map(), bake = shades(T, renderer), p_ = p; let CAR, home, body, wheels, fine, rim, rev, dial, shade;
+  const about = (o, at, axis) => { const A = new T.Vector3(...at), X = new T.Vector3(...axis).normalize(), q = new T.Quaternion(); return a => { q.setFromAxisAngle(X, a); o.quaternion.copy(q); o.position.copy(A).sub(p_.copy(A).applyQuaternion(q)); }; };
+  function rig() {
+    const body = new T.Group(), node = n => root.getObjectByName(n), home = root.parent;
+    for (const n of ['body', 'left', 'right', 'steer', 'rev', 'speed']) body.add(node(n)); body.add(mats.glow); root.add(body);
+    const wheels = ['wheelFL', 'wheelFR', 'wheelRL', 'wheelRR'].map(n => { const w = node(n), pivot = new T.Group(), spin = new T.Group(); pivot.position.copy(w.position); w.position.set(0, 0, 0); root.add(pivot); pivot.add(spin); spin.add(w); return { pivot, spin, front: n[5] === 'F' }; });
+    const fine = []; root.traverse(o => { if (o.isMesh && ['mark', 'cold', 'lcd', 'face', 'button', 'strip', 'screen', 'handle', 'needle', 'gap_', 'wood'].includes(o.material.name)) fine.push(o); });      // too small to be seen from outside
+    const FACE = [.9678, -.2516, 0], rim = about(node('steer'), car.wheel, [.900, .436, 0]), rev = about(node('rev'), car.revs, FACE), dial = about(node('speed'), car.speed, FACE), { l, w, h } = car.size;
+    const cast = bake(root, SUN, l, w, h), shade = new T.Mesh(cast.geometry, cast.material); shade.receiveShadow = true; shade.position.y = .012; shade.visible = false; root.add(shade);
+    return { CAR: car.size, home, body, wheels, fine, rim, rev, dial, shade };
+  }
+  // choose the car to drive; each one is prepared once
+  function mount(next) { ({ root, mats, car } = next); if (!rigs.has(root)) rigs.set(root, rig()); ({ CAR, home, body, wheels, fine, rim, rev, dial, shade } = rigs.get(root)); if (me) { me.l = CAR.l; me.w = CAR.w; } }
+  let me = null; mount({ root, mats, car });
   const others = traffic(T, cars, street.group, (k, cap) => { const holder = new T.Mesh(k.geometry), b = bake(holder, [-SUN[0], SUN[1], -SUN[2]], k.l, k.w, k.h); return new T.InstancedMesh(b.geometry, b.material, cap); });
 
   // ---------- state ----------
-  const me = { s: START, u: lane(1), v: 0, psi: 0, steer: 0, l: CAR.l, w: CAR.w }, input = { left: 0, right: 0, gas: 0, brake: 0 };
+  me = { s: START, u: lane(1), v: 0, psi: 0, steer: 0, l: CAR.l, w: CAR.w }; const input = { left: 0, right: 0, gas: 0, brake: 0 };
   const run = { points: 0, passed: 0, streak: 0, best: 0, from: START, top: 0, over: false, last: 0, side: 0, news: [], calm: 0 };
   let cam = 0, follow = me.u, look = 0, roll = 0, pitch = 0, shake = 0, lat = 0, along = 0, turnWheel = 0, revs = 900, on = false, since = 0, wide = 1, reach = 1;
   const tell = (kind, text, points = 0) => run.news.push({ kind, text, points });
@@ -134,7 +141,7 @@ export async function createDrive(T, { renderer, root, mats, settle }) {
     const goal = me.steer * lerp(.42, .055, clamp(me.v / 30, 0, 1)); turnWheel += (goal - turnWheel) * ease(12, dt); for (const w of wheels) { w.spin.rotation.z += me.v * dt / .302; if (w.front) w.pivot.rotation.y = -turnWheel; }
     rim(-clamp(me.steer * lerp(2.2, .55, clamp(me.v / 30, 0, 1)), -2.4, 2.4));
     const gear = [0, 32, 62, 98, 140, 400].findIndex(t => kmh < t), low = [0, 0, 20, 42, 66, 96][gear], top = [1, 38, 72, 110, 155, 235][gear], target = run.over ? 0 : clamp(1100 + (kmh - low) / (top - low) * 5100 + (input.gas ? 250 : -200), 850, 6700); revs += (target - revs) * ease(9, dt);
-    const sweep = 264 * Math.PI / 180; rev(-sweep * revs / 7000); dial(-sweep * clamp(kmh / 220, 0, 1)); mats.setBrake(input.brake && !run.over ? 1 : 0);
+    const sweep = 264 * Math.PI / 180; rev(-sweep * revs / 7000); dial(-sweep * clamp(kmh / car.scale, 0, 1)); mats.setBrake(input.brake && !run.over ? 1 : 0);
     root.updateMatrixWorld(true); mats.setHome(body.matrixWorld);
 
     const id = CAMERAS[cam].id, tight = camera.aspect < .8; mats.setInside(id === 'cabin'); for (const o of fine) o.visible = id === 'cabin'; mats.setGain(id === 'cabin' ? 1.55 : 1); follow += (me.u - follow) * ease(id === 'chase' ? 4.2 : 99, dt); look += (me.psi - look) * ease(3.5, dt);
@@ -142,8 +149,8 @@ export async function createDrive(T, { renderer, root, mats, settle }) {
     if (id === 'chase') {
       const back = (tight ? 6.9 : 5.7) + me.v * .012 - along * .035, h = (tight ? 2.15 : 1.78); const s = S - back, t = -Math.atan(slope(S)); eye.set(back * Math.cos(t), h + shake * .06 * jig(), -(bend(S) + follow) - back * Math.sin(t) * -1);
       eye.z = -(bend(s) + follow); at.set(-14, tight ? 1.0 : .95, -(bend(S + 14) + follow + (me.u - follow) * .5 + Math.sin(look) * 5)); camera.near = .3;
-    } else if (id === 'cabin') { body.localToWorld(eye.set(.27, 1.135, .355)); body.localToWorld(at.set(-6, .86, .30)); eye.y += shake * .01 * jig(); fov = tight ? 74 : 62 + 6 * clamp(me.v / 50, 0, 1); camera.near = .06; }
-    else { body.localToWorld(eye.set(-.55, 1.27, 0)); body.localToWorld(at.set(-12, .72, 0)); eye.y += shake * .02 * jig(); fov += 6; camera.near = .15; }
+    } else if (id === 'cabin') { body.localToWorld(eye.set(...car.eye)); body.localToWorld(at.set(...car.ahead)); eye.y += shake * .01 * jig(); fov = tight ? 74 : 62 + 6 * clamp(me.v / 50, 0, 1); camera.near = .06; }
+    else { body.localToWorld(eye.set(...car.bonnet)); body.localToWorld(at.set(-12, .72, 0)); eye.y += shake * .02 * jig(); fov += 6; camera.near = .15; }
     camera.position.copy(eye); camera.up.set(0, Math.cos(roll * .3), Math.sin(roll * .3)); camera.lookAt(at); wide += (fov - wide) * (dt ? ease(5, dt) : 1); camera.fov = camera.aspect < 1.1 && id !== 'cabin' ? clamp(2 * Math.atan(Math.tan(wide * Math.PI / 360) * 1.02 / Math.max(camera.aspect, .55)) * 57.296, wide, 82) : wide; camera.updateProjectionMatrix(); mats.glow.face(p.copy(eye).sub(root.position));
   }
   const lerp = (a, b, k) => a + (b - a) * k;
@@ -151,7 +158,7 @@ export async function createDrive(T, { renderer, root, mats, settle }) {
   const back = new T.PerspectiveCamera(46, 3, .5, 400), glass = new T.WebGLRenderTarget(768, 256, { type: T.HalfFloatType, samples: 2 }), way = new T.Matrix4(); let turnOf = 0;
   function mirrors() {
     if (CAMERAS[cam].id !== 'cabin') return mats.setRear(null);
-    if (turnOf++ % 2 && glass.used) return; glass.used = true; body.localToWorld(back.position.set(.2, 1.15, 0)); body.localToWorld(at.set(9, .85, 0)); back.up.set(0, 1, 0); back.lookAt(at); back.updateMatrixWorld(); way.copy(back.matrixWorldInverse).setPosition(0, 0, 0).premultiply(back.projectionMatrix);
+    if (turnOf++ % 2 && glass.used) return; glass.used = true; body.localToWorld(back.position.set(...car.behind)); body.localToWorld(at.set(9, .85, 0)); back.up.set(0, 1, 0); back.lookAt(at); back.updateMatrixWorld(); way.copy(back.matrixWorldInverse).setPosition(0, 0, 0).premultiply(back.projectionMatrix);
     mats.setRear(null); root.visible = false; const old = renderer.getRenderTarget(); renderer.setRenderTarget(glass); renderer.render(scene, back); renderer.setRenderTarget(old); root.visible = true; mats.setRear(glass.texture, way);
   }
   function step(dt) { let left = Math.min(dt, .25); while (left > 1e-5) { const h = Math.min(left, 1 / 60); if (!run.over || me.v > 0) physics(h); else since += h; others.step(h, me); left -= h; } }
@@ -160,7 +167,7 @@ export async function createDrive(T, { renderer, root, mats, settle }) {
   function enter() { on = true; scene.add(root); shade.visible = true; root.traverse(o => { if (o.isMesh) o.receiveShadow = true; }); mats.setCut(9); mats.setTown(town.value); restart(); wide = 0; pose(0); wide = camera.fov; }
   function leave() { on = false; for (const o of fine) o.visible = true; mats.setRear(null); shade.visible = false; home.add(root); root.position.set(0, 0, 0); root.rotation.set(0, 0, 0); body.rotation.set(0, 0, 0); body.position.set(0, 0, 0); for (const w of wheels) { w.pivot.rotation.y = 0; w.spin.rotation.z = 0; } rim(0); rev(0); dial(0); mats.setBrake(0); mats.setGain(1); mats.setInside(false); root.updateMatrixWorld(true); mats.setHome(null); mats.setTown(null); }
   return {
-    scene, camera, input, run, me, count: street.count, traffic: others, enter, leave, restart, exposure: 1.0,
+    scene, camera, input, run, me, count: street.count, traffic: others, enter, leave, restart, mount, exposure: 1.0,
     get camera_() { return CAMERAS[cam]; }, nextCamera() { cam = (cam + 1) % CAMERAS.length; wide = 0; pose(0); return CAMERAS[cam]; }, setReach(k) { reach = k; },
     resize(w, h) { camera.aspect = w / h; wide = 0; if (on) pose(0); }, step, frame(dt) { step(dt); pose(dt); mirrors(); },
   };

@@ -3,6 +3,7 @@
 from curves import *
 from trim import orient, rcap
 from small import text, solid
+from shape import C4, keep
 from shapely.geometry import Polygon, LineString
 from shapely import affinity as af
 from shapely.ops import unary_union
@@ -117,16 +118,34 @@ def ic(k):
     if k=='face': return L_([a(-.002,.0035,.0017,0,360),[(-.002,.0012),(-.002,-.0025),(.002,-.0025),(.002,-.0060)],[(.0062,.0005),(.0015,.0005)]])
     if k=='seat': return L_([[(-.003,.005),(-.0018,-.002),(.0040,-.002)],[(-.002,-.0045),(.004,-.0045)]],.0013)
 def apart(m,node): r=M(); r.p={(node,mat):v for (_,mat),v in m.p.items()}; return r      # parts the page moves
+def climate(o,pl):                                    # Audi 100: automatic air conditioning, a display between keys
+    solid(o,'button',RR(0,.0165,.206,.058,.004),pl,.0040,.0010); flat(o,'screen',RR(0,.0290,.120,.0200,.002),pl,.0044); say(o,pl,'22',-.030,.0290,.0125,.0047,'lcd',.12); say(o,pl,'AUTO',.024,.0290,.0070,.0047,'lcd',.12)
+    f_=lambda uv,h:pl(uv,np.asarray(h)+.0036)
+    for u in(-.082,.082): button(o,f_,u,.0300,.030,.0165,L_([[(-.004,0),(.004,0)]]+[[(0,-.004),(0,.004)]]*(u>0),.0013),hh=.0060)
+    for k,t in enumerate(('AUTO',None,None,None,None,'OFF')):
+        u=(k-2.5)*.0335; button(o,f_,u,.0030,.0310,.0190,None if t else (ic('fan'),ic('face'),ic('rear'),ic('fan'))[k-1],hh=.0060)
+        if t: say(o,f_,t.replace('OFF','0'),u,.0030,.0055,.0063)
+def gauges(o,pl):                                     # Audi 100: oil temperature, volts, oil pressure
+    solid(o,'button',RR(0,-.1130,.206,.062,.006),pl,.0050,.0014); p=lambda uv,h:pl(uv,np.asarray(h)+.0040)
+    for u,t,v,red,mk in((-.066,'C',.42,.90,('50','150')),(0,'V',.62,None,('8','16')),(.066,'bar',.55,None,('0','5'))):
+        v0=-.1130; solid(o,'button',DISC(u,v0,.0285,48).difference(DISC(u,v0,.0255,48)),p,.0050,.0012); flat(o,'face',DISC(u,v0,.0255,48),p,.0014); a=lambda k:np.radians(215-250*k)
+        flat(o,'mark',unary_union([af.translate(af.rotate(RR(0,0,.0050,.0010,.0002,1),np.degrees(a(k)),origin=(0,0)),u+np.cos(a(k))*.0215,v0+np.sin(a(k))*.0215) for k in np.linspace(0,1,9)]),p,.0018)
+        if red: r=a(np.linspace(red,1,8)); flat(o,'needle',LineString(np.c_[u+np.cos(r)*.0236,v0+np.sin(r)*.0236]).buffer(.0008),p,.0020)
+        for k,m in zip((0,1),mk): say(o,p,m,u+(-.0105 if k==0 else .0105),v0-.0135,.0045,.0018)
+        if t!='bar': say(o,p,t,u,v0+.0075,.0050,.0018)
+        n=a(v); solid(o,'needle',af.translate(af.rotate(Polygon([(-.004,-.0009),(.0195,-.0004),(.0195,.0004),(-.004,.0009)]),np.degrees(n),origin=(0,0)),u,v0),p,.0036,.0003); spin(o,'button',[(0,.0056),(.0034,.0056),(.0040,.0048),(.0040,.002)],p,u,v0,0,20)
 def dash():
     o=M()
     # padded top, a recessed strip and the lower half with the glove box
     pr=A3([(.470,.905),(.560,.930),(.680,.941),(.800,.944),(.868,.938),(.905,.921),(.921,.894),(.918,.866),(.905,.846)]); q=smoothline(pr,.016); lw=smoothline(A3([(.898,.806),(.921,.796),(.934,.770),(.940,.720),(.938,.660),(.925,.605),(.895,.560),(.840,.525),(.740,.490)]),.018)
     prof=np.vstack([q,[(.889,.842),(.885,.834),(.885,.818),(.888,.809)],lw]); y=np.r_[np.linspace(-.705,-.60,6),np.linspace(-.56,.56,29),np.linspace(.60,.705,6)]
-    off=lambda v:-.050*sm(.52,.70,abs(v)); G=np.stack([np.c_[prof[:,0]+off(v)*np.interp(prof[:,0],[.47,.9],[0,1]),np.full(len(prof),v),prof[:,1]-.004*abs(v)] for v in y],1); two(o,'dash',G,(1.4,0,1.2))
+    off=lambda v:-.050*sm(.52,.70,abs(v)); back=lambda v:-.045*C4*box(v,YD-.262,YD+.262,.012)*sm(.780,.830,prof[:,1])*sm(.80,.86,prof[:,0])      # keeps clear of the instruments
+    G=np.stack([np.c_[prof[:,0]+back(v)+off(v)*np.interp(prof[:,0],[.47,.9],[0,1]),np.full(len(prof),v),prof[:,1]-.004*abs(v)] for v in y],1); two(o,'dash',G,(1.4,0,1.2))
     for v in(-.705,.705): i=0 if v<0 else -1; g=G[:,i]; c=g.mean(0); V=np.vstack([g,c]); n=len(g); F=np.array([(k,k+1,n) for k in range(n-1)]); o.add('dash',*orient(V,np.tile([0,np.sign(v),0],(n+1,1)),F))
-    ps=plane((.8885,.395,.826),(-.02,0,1.)); solid(o,'strip',RR(0,0,.400,.019,.005),ps,.0030,.0008)
+    ps=plane((.8885,.395,.826),(-.02,0,1.)); solid(o,'wood' if C4 else 'strip',RR(0,0,.400,.026 if C4 else .019,.005),ps,.0030,.0008)
     # demister slot along the windscreen
     pt=lambda uv,h:np.c_[np.full(len(uv),.545)+uv[:,1],uv[:,0],np.full(len(uv),.9270+h)+.22*uv[:,1]]; flat(o,'gap',unary_union([RR(k,0,.020,.012,.003,2) for k in np.arange(-.52,.53,.026)]),pt,.0012)
+    whole,o=o,M()          # the instruments stay round when the car changes its shape
     # instrument hood: one wide opening for the dials and the two columns of switches
     outline=af.translate(Polygon(rrect(.530,.168,.030,8)).union(Polygon(np.vstack([[(-.265,-.02)],[(.265*np.cos(a)*1.0,.030+.066*np.sin(a)**.55) for a in np.linspace(np.pi,0,41)],[(.265,-.02)]]))),0,0); outline=outline.buffer(-.012).buffer(.012)
     ring=lambda d:resample(np.array(outline.buffer(d,quad_segs=8).exterior.coords)[:-1],.0085,True)
@@ -146,22 +165,24 @@ def dash():
         for k,t in labels: a=ang(a0,a1,k); say(o,pl,t,u+np.cos(a)*r*rl,v+np.sin(a)*r*rl,hh,.0021)
         a=ang(a0,a1,val); q_=M() if moves else o; solid(q_,'needle',af.translate(af.rotate(Polygon([(-r*.16,-nw*.6),(r*.84,-nw*.28),(r*.84,nw*.28),(-r*.16,nw*.6)]),np.degrees(a),origin=(0,0)),u,v),pl,.0044,.0003); spin(o,'button',[(0,.0066),(r*.10,.0066),(r*.125,.0056),(r*.13,.002)],pl,u,v,0,24)
         if moves: o.merge(apart(q_,moves))
-    dial(-.0720,.008,.0520,0,222,-42,8,36,[(k/7,str(k)) for k in range(8)],.0078,.69,red=6.2/7,moves='rev'); dial(.0720,.008,.0520,0,222,-42,12,23,[(k/11,str(k*20)) for k in range(12)],.0058,.67,moves='speed')
+    dial(-.0720,.008,.0520,0,222,-42,8,36,[(k/7,str(k)) for k in range(8)],.0078,.69,red=6.2/7,moves='rev'); dial(.0720,.008,.0520,0,222,-42,13 if C4 else 12,25 if C4 else 23,[(k/12,str(k*20)) for k in range(13)] if C4 else [(k/11,str(k*20)) for k in range(12)],.0056 if C4 else .0058,.67,moves='speed')
     dial(-.1640,-.006,.0255,.50,215,55,3,7,[(0,'C'),(1,'H')],.0056,.55,red=.88,nw=.0013); dial(.1640,-.006,.0255,.66,125,-35,3,9,[(0,'0'),(.5,'1/2'),(1,'1')],.0050,.50,nw=.0013)
     say(o,pl,'1/min x1000',-.0720,-.0100,.0034,.0021); say(o,pl,'km/h',.0720,-.0100,.0044,.0021)
     solid(o,'button',RR(-.0720,-.0270,.0260,.0100,.0015,2),pl,.0026); say(o,pl,'10:09',-.0720,-.0270,.0062,.0030,'lcd',.13)
-    solid(o,'button',RR(.0720,-.0270,.0300,.0085,.0012,2),pl,.0026); say(o,pl,'124 580',.0720,-.0270,.0048,.0030)
+    solid(o,'button',RR(.0720,-.0270,.0300,.0085,.0012,2),pl,.0026); say(o,pl,'086 240' if C4 else '124 580',.0720,-.0270,.0048,.0030)
     for k in range(7): flat(o,'face',RR(-.036+k*.012,-.0560,.0095,.0070,.001,1),pl,.0021)
     flat(o,'needle',RR(-.024,-.0560,.0050,.0030,.0008,2),pl,.0024); flat(o,'needle',DISC(.012,-.0560,.0021,14).difference(DISC(.012,-.0560,.0013,14)),pl,.0024); spin(o,'button',[(0,.010),(.0026,.010),(.003,.009),(.003,.001)],pl,.116,-.052,0,14); spin(o,'button',[(0,.010),(.0026,.010),(.003,.009),(.003,.001)],pl,-.116,-.052,0,14)
     # switch columns: lights on the left, rear window and heated seats on the right
     for s,icons in((-1,('lamp','fog','fog')),(1,('rear','seat','seat'))):
         for k,i in enumerate(icons): button(o,pl,s*.2265,.036-k*.031,.026,.028,ic(i),hh=.0075)
+    whole.merge(keep(o,A3([.9290,YD,zc]))); o=M()
     # centre console, turned slightly to the driver
     ex=rot((0,0,1),-9)@A3([0,1.,0]); pc=plane((1.0000,.040,.7360),(-.13,0,1.),ex); solid(o,'dash',RR(0,0,.246,.330,.020,6),lambda uv,h:pc(uv,h-.110),.112,.006); solid(o,'button',RR(0,-.002,.214,.302,.010),pc,.0034,.0008); pc_=lambda uv,h:pc(uv,np.asarray(h)+.0030)
     for u in(-.054,.054): vent(o,pc_,u,.112,.090,.048)
     for k,(i,r) in enumerate((('rear',0),('seat',0),('hazard',1),('seat',0),('fog',0))): button(o,pc_,(k-2)*.0405,.064,.037,.021,ic(i) if k in(0,2) else None,red=bool(r),hh=.0065)
-    flat(o,'face',RR(0,.0165,.204,.062,.004),pc_,.0010)      # heater: fan, temperature, direction of the air
-    for n_,(u,lab) in enumerate(((-.066,'fan'),(0,'t'),(.066,'face'))):
+    if C4: climate(o,pc_)
+    else: flat(o,'face',RR(0,.0165,.204,.062,.004),pc_,.0010)      # heater: fan, temperature, direction of the air
+    for n_,(u,lab) in enumerate(((-.066,'fan'),(0,'t'),(.066,'face'))[:0 if C4 else 3]):
         v=.0155; spin(o,'button',[(0,.0190),(.0135,.0190),(.0155,.0175),(.0165,.0030),(.0205,.0020),(.0205,0)],pc_,u,v,.0008,40); solid(o,'button',RR(u,v,.0062,.0300,.0024,3),pc_,.0235,.0014); flat(o,'mark',RR(u,v+.0110,.0013,.0070,.0004,1),pc_,.0238)
         A=np.radians(np.linspace(220,-40,5 if n_!=1 else 11)); R_=.0252
         if lab=='fan': [say(o,pc_,str(k),u+np.cos(a)*R_,v+np.sin(a)*R_,.0042,.0013) for k,a in enumerate(A)]; flat(o,'mark',af.translate(ic('fan'),u,v-.0245),pc_,.0013)
@@ -176,11 +197,14 @@ def dash():
     for k in range(6): button(o,pc_,-.0390+k*.0172,r0-.0165,.0150,.0085,None,hh=.0080); say(o,pc_,str(k+1),-.0390+k*.0172,r0-.0165,.0042,.0083)
     for u in(-.074,.076): button(o,pc_,u,r0-.0165,.0190,.0085,None,hh=.0080)
     # ashtray and lighter
-    solid(o,'button',RR(-.022,-.1130,.142,.054,.006),pc_,.0060,.0018); solid(o,'dash',RR(-.022,-.0950,.050,.0080,.003),pc_,.0100,.0016); spin(o,'button',[(0,.012),(.0085,.012),(.0100,.0100),(.0104,.004),(.0135,.0035),(.0140,0)],pc_,.078,-.1130,0,28); flat(o,'mark',af.translate(L_([[(-.0030,-.003),(-.0010,.0035)],[(.0010,-.003),(.0030,.0035)]]),.078,-.1130),pc_,.0123)
+    if C4: gauges(o,pc_)
+    else: solid(o,'button',RR(-.022,-.1130,.142,.054,.006),pc_,.0060,.0018); solid(o,'dash',RR(-.022,-.0950,.050,.0080,.003),pc_,.0100,.0016); spin(o,'button',[(0,.012),(.0085,.012),(.0100,.0100),(.0104,.004),(.0135,.0035),(.0140,0)],pc_,.078,-.1130,0,28); flat(o,'mark',af.translate(L_([[(-.0030,-.003),(-.0010,.0035)],[(.0010,-.003),(.0030,.0035)]]),.078,-.1130),pc_,.0123)
+    whole.merge(keep(o,A3([1.,.04,.736]))); o=whole
     # glove box, side vents, ignition, lower cover by the driver's knees
     pg=plane((.9400,.400,.6990),(.015,0,1.)); solid(o,'gap',RR(0,-.002,.400,.170,.018),pg,.0010); solid(o,'dash',RR(0,-.002,.393,.163,.016,6),pg,.0080,.0035); solid(o,'button',RR(-.02,.058,.078,.022,.005),pg,.0130,.0024); spin(o,'chrome',[(0,.0010),(.0050,.0010),(.0056,0)],pg,.004,.058,.0130,18)
     for yy in(-.655,.648): vent(o,plane((.8930,yy,.884),(.06,0,1.),(-.32 if yy>0 else .32,1.,0)),0,0,.074,.044)
     pk=plane((.9400,YD,.6900),(.015,0,1.)); solid(o,'gap',RR(0,-.010,.420,.150,.018),pk,.0008); solid(o,'dash',RR(0,-.010,.414,.144,.016,6),pk,.0065,.0030); solid(o,'button',RR(-.150,.030,.060,.016,.005),pk,.0110,.002)
+    whole,o=o,M()
     # steering wheel with four spokes: a part of its own, the page turns it
     w_=M(); cw=A3([1.1080,YD,.8000]); ax=unit(A3([.900,0,.436])); e1=A3([0,1.,0]); e2=np.cross(ax,e1); e2=e2 if e2[2]>0 else -e2; pw=lambda uv,h:cw+np.outer(np.asarray(uv)[:,0],e1)+np.outer(np.asarray(uv)[:,1],e2)+ax*np.reshape(h,(-1,1))
     t=np.linspace(0,2*np.pi,96,endpoint=False); V,N,F=sweep(pw(np.c_[np.cos(t),np.sin(t)]*.1880,.0),circ(.0138,16,.0155),up=ax,closed=True); w_.add('wheelrim',V,N,F)
@@ -195,6 +219,7 @@ def dash():
     o.merge(apart(w_,'steer'))
     V,N,F=lathe([(.060,-.060),(.056,-.090),(.050,-.100),(.050,-.260)],ax,40); o.add('dash',V+cw,N,F); V,N,F=lathe([(.0,-.045),(.050,-.045),(.060,-.060)],ax,40); o.add('button',V+cw,N,F)
     for sy,dz in((-1,.004),(1,.010)): p=smoothline(A3([cw-ax*.082+[0,sy*.040,0],cw-ax*.074+[0,sy*.090,dz],cw-ax*.066+[0,sy*.172,dz*2.2]]),.012); V,N,F=sweep(p,rrect(.020,.010,.004,3),up=ax,scale=np.interp(np.linspace(0,1,len(p)),[0,.6,.9,1],[.65,.85,1.1,.9])); o.add('button',V,N,F)
+    whole.merge(keep(o,cw)); o=whole
     kl=lambda uv,h:cw-ax*.150+e1*.050+np.outer(np.asarray(uv)[:,0],ax)+np.outer(np.asarray(uv)[:,1],e2)+e1*np.reshape(h,(-1,1)); spin(o,'steel',[(0,.020),(.013,.020),(.015,.018),(.015,-.01)],kl,0,-.020,0,24); solid(o,'button',RR(0,-.020,.018,.030,.006),kl,.056,.004)
     for y_,w in((-.225,.048),(-.350,.062),(-.480,.062)):
         rbx(o,'button',(.655,y_,.385 if w>.05 else .365),(.016,w,.060 if w>.05 else .120),.005,3,rot((0,1,0),-32)); V,N,F=sweep(A3([(.640,y_,.40),(.585,y_,.56)]),rrect(.016,.008,.002,1)); o.add('steel',V,N,F)
@@ -214,6 +239,7 @@ def tunnel():
     p=smoothline(A3([(1.560,.022,.476),(1.500,.022,.512),(1.420,.022,.538),(1.335,.022,.552)]),.012); V,N,F=sweep(p,circ(.0135,18,.0150),up=(0,0,1.),scale=np.interp(np.linspace(0,1,len(p)),[0,.4,.5,.95,1],[.8,.85,1.05,1.0,.85])); o.add('wheelrim',V,N,F); V,N,F=sweep(A3([(1.336,.022,.552),(1.322,.022,.5535)]),circ(.0065,16)); o.add('button',V,N,F)
     solid(o,'button',RR(.022,0,.060,.200,.018,5),top_(1.500,.4690),.0060,.002); loft(o,'wheelrim',A3([(1.575,.022,.470),(1.545,.022,.484),(1.505,.022,.505)]),[.052,.046,.034],[.050,.044,.034],n=20,e=2.6)
     solid(o,'button',RR(0,0,.110,.060,.008),top_(1.655,.4630),.0050,.002)
+    if C4: solid(o,'wood',RR(0,0,.166,.192,.014,5).difference(RR(0,0,.146,.172,.030,6)),top_(1.100,.4925),.0078,.0012); rbx(o,'seat',(1.640,0,.640),(.290,.135,.062),.026,6); rbx(o,'dash',(1.735,0,.555),(.050,.060,.150),.014)      # wood round the lever, armrest
     # carpet, mats, firewall
     xs=np.array([.44,.50,.58,.70,1.00,1.60,1.95,2.02,2.45]); zf=np.array([.700,.560,.420,.318,.300,.300,.300,.330,.360]); y=np.linspace(-.790,.790,12); two(o,'carpet',np.stack([np.c_[np.full(12,a),y,np.full(12,b)] for a,b in zip(xs,zf)],0),(1.4,0,1.2)); two(o,'under',np.stack([np.c_[np.full(12,.440),y/.790*h,np.full(12,b)] for b,h in((.60,.755),(.78,.735),(.875,.670),(.893,.640))],0),(1.4,0,.8)); y7=np.linspace(-.695,.695,9); two(o,'under',np.stack([np.c_[np.full(9,a),y7,np.full(9,b)-.012*np.abs(y7/.695)**3] for a,b in((.500,.893),(.300,.880),(.020,.858))],0),(1.4,0,1.5))
     fl=lambda uv,h:np.c_[np.asarray(uv)[:,1],np.asarray(uv)[:,0],np.full(len(uv),.300)+h]
@@ -235,8 +261,12 @@ def doors():
         f=lambda uv,h:np.c_[np.asarray(uv)[:,0],yi(np.asarray(uv)[:,0],.70)-add(np.asarray(uv)[:,0],np.asarray(uv)[:,1])-np.ravel(h),np.asarray(uv)[:,1]]; at=lambda u,v:(lambda b:lambda uv,h:np.c_[b[0]+np.asarray(uv)[:,0],np.full(len(uv),b[1])-np.ravel(h),b[2]+np.asarray(uv)[:,1]])(f([[u,v]],0)[0])
         # inner handle in its cup
         hx=x0+(.560 if frontd else .170); p=at(hx,.772); solid(o,'button',RR(0,0,.128,.050,.014,5),p,.0050,.002); flat(o,'gap',RR(.004,0,.106,.034,.010,5),p,.0053); solid(o,'handle',RR(-.004,.002,.090,.017,.006,4),p,.0170,.0040)
-        # window winder
-        wx=(xa0+.045 if frontd else xa0+.05); p=at(wx,.560); spin(o,'button',[(0,.020),(.013,.020),(.018,.016),(.024,.004),(.026,0)],p,0,0,0,28); arm=af.rotate(RR(.045,0,.105,.019,.0095,6),28,origin=(0,0)); solid(o,'button',arm,lambda uv,h,p=p:p(uv,np.asarray(h)+.016),.009,.003); e=A3([.088*np.cos(np.radians(28)),.088*np.sin(np.radians(28))]); spin(o,'button',[(0,.030),(.009,.030),(.0115,.027),(.010,.002),(.009,0)],p,e[0],e[1],.024,20)
+        # window winder, or switches for electric windows
+        if C4:
+            for k in range(2 if frontd else 1): p=at((xa0+.060 if frontd else xa0+.05)+k*.044,.700); solid(o,'button',RR(0,0,.040,.026,.004),p,.0050,.0014); solid(o,'handle',RR(0,0,.030,.017,.003),p,.0085,.0022)
+            g=lambda uv,h,f=f:f(uv,np.asarray(h)); w0,w1=xi0+.02,xi1-.01; q=Polygon(rrect(w1-w0,.021,.004,4)+[(w0+w1)/2,.8650]).segmentize(.02); solid(o,'wood',q,g,.0040,.0010)
+        else:
+            wx=(xa0+.045 if frontd else xa0+.05); p=at(wx,.560); spin(o,'button',[(0,.020),(.013,.020),(.018,.016),(.024,.004),(.026,0)],p,0,0,0,28); arm=af.rotate(RR(.045,0,.105,.019,.0095,6),28,origin=(0,0)); solid(o,'button',arm,lambda uv,h,p=p:p(uv,np.asarray(h)+.016),.009,.003); e=A3([.088*np.cos(np.radians(28)),.088*np.sin(np.radians(28))]); spin(o,'button',[(0,.030),(.009,.030),(.0115,.027),(.010,.002),(.009,0)],p,e[0],e[1],.024,20)
         # lock pin
         zz=belt(np.array([x1-.10]))[0]; c=A3([x1-.10,float(yi(np.array([x1-.10]),.70)[0])-.004,zz]); V,N,F=lathe([(0,.034),(.0036,.034),(.0046,.031),(.0040,.0),(.0075,.0),(.0080,-.004)],(0,0,1.),18); o.add('button',V+c,N,F)
         if frontd:                                    # loudspeaker, mirror adjuster

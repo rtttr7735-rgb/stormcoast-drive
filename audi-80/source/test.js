@@ -162,6 +162,27 @@ const groups = {
       await p.evaluate(() => { const d = viewer.drive; d.run.over = true; d.me.v = 0; }); await p.waitForSelector('#result:not([hidden])'); const q = await p.locator('#result').boundingBox(); ok('result fits', q.x >= 0 && q.y >= 0 && q.x + q.width <= width && q.y + q.height <= height); await p.tap('#home'); await wait(p, 900); ok('back to the car by tap', await p.isVisible('#panel')); clean(p, 'pedals ' + width); await p.context().close();
     }
   },
+  async cars() {      // two cars on one page
+    let p = await open({ viewport: { width: 1100, height: 700 } }); await ready(p); const name = () => p.evaluate(() => [viewer.car.id, document.title, document.getElementById('line').textContent].join(' | ')), change = async id => { await p.click('#car-' + id); await p.waitForFunction(id => viewer.car.id === id && !document.body.classList.contains('changing'), id, { timeout: 30000 }); };
+    ok('the Audi 80 comes first', (await name()).startsWith('80 | Audi 80'), await name());
+    await p.click('#paint-green'); await p.click('#lights'); await p.click('#view-rear'); await wait(p, 500); await change('100');
+    ok('the Audi 100 replaces it', (await name()).startsWith('100 | Audi 100') && await pressed(p, '#car-100') && !await pressed(p, '#car-80'), await name());
+    ok('view, paint and lights stay', await pressed(p, '#view-rear') && await pressed(p, '#paint-green') && await pressed(p, '#lights'));
+    const scene = () => p.evaluate(() => { let wood = 0, paint = '', cars = 0; viewer.scene.traverse(o => { if (o.name === 'wheelFR') cars++; if (o.isMesh && o.material.name === 'wood') wood++; if (o.isMesh && o.material.name === 'paint') paint = o.material.color.getHexString(); }); return { wood, paint, cars }; });
+    const a = await scene(); ok('one car in the studio, in green', a.cars === 1 && a.wood > 0 && a.paint === '0f3a36', JSON.stringify(a));
+    let loads = 0; p.on('request', r => { if (r.url().endsWith('.glb')) loads++; }); await p.click('#view-cabin'); await wait(p, 600); await p.click('#seat-top'); await wait(p, 600); await change('80'); const b = await scene(); await change('100');
+    ok('going back and forth loads nothing again', loads === 0 && b.cars === 1 && b.wood === 0, `${loads} ${JSON.stringify(b)}`); ok('roof stays off', await pressed(p, '#seat-top')); await p.click('#seat-cabin'); await wait(p, 600); const e = await cam(p); ok('sitting in the Audi 100', Math.abs(e.c[1] - 1.137) < .06 && await pressed(p, '#seat-cabin'), e.c.map(v => v.toFixed(2)).join());
+    for (const id of ['100', '80']) {
+      if (id === '80') await change(id);
+      await p.evaluate(() => viewer.ride()); await p.waitForFunction(() => viewer.driving, null, { timeout: 30000 }); await p.keyboard.down('ArrowUp'); await wait(p, 2500); await p.keyboard.up('ArrowUp');
+      const r = await p.evaluate(() => { let n = 0; viewer.drive.scene.traverse(o => { if (o.name === 'wheelFR') n++; }); return { v: viewer.drive.me.v, l: viewer.drive.me.l, n }; }); ok('the Audi ' + id + ' drives', r.v > 5 && r.n === 1 && r.l === (id === '80' ? 4.48 : 4.79), JSON.stringify(r));
+      await p.keyboard.press('Escape'); await p.waitForFunction(() => !viewer.driving); await wait(p, 300);
+    }
+    await change('100'); await p.reload(); await ready(p); ok('the car is remembered', (await name()).startsWith('100')); clean(p, 'cars'); await p.context().close();
+    p = await open({}, p => p.route('**/audi-100.*', r => r.fulfill({ status: 404 }))); await ready(p); await p.click('#car-100'); await p.waitForFunction(() => /Audi 100/.test(document.getElementById('tip').textContent), null, { timeout: 30000 });
+    ok('if the Audi 100 does not load, the Audi 80 stays', (await p.evaluate(() => viewer.car.id)) === '80' && await p.isHidden('#load') && !await p.evaluate(() => document.body.classList.contains('changing'))); await p.click('#view-side'); await wait(p, 500); ok('and still works', await pressed(p, '#view-side')); clean(p, 'cars, failure');
+    const at = address; address += '#100'; p = await open(); address = at; await ready(p); ok('a link with #100 opens the Audi 100', (await p.evaluate(() => viewer.car.id)) === '100');
+  },
   async slow() {      // three frames a second, as without a graphics card
     const p = await open({ reducedMotion: 'no-preference', deviceScaleFactor: 2 }, p => p.addInitScript(() => { window.requestAnimationFrame = f => setTimeout(() => f(performance.now()), 320); }));
     await ready(p); await wait(p, 4500); const r = await p.evaluate(() => viewer.ratio); ok('fewer pixels, and the turn stops', r <= .61 && !await pressed(p, '#spin'), 'ratio ' + r);

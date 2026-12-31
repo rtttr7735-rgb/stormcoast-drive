@@ -129,6 +129,7 @@ const SPEC = {
   wheelrim:  { color: '#242527', roughness: .58, inside: 1, grain: 1 },
   carpet:    { color: '#303236', roughness: 1, inside: 1, weave: 1 },
   headliner: { color: '#bdbab1', roughness: 1, inside: 1, weave: 1 },
+  wood:      { color: '#5a2f16', roughness: .30, inside: 1, burl: 1, clearcoat: .8, clearcoatRoughness: .08 },
   screen:    { color: '#1a0d06', roughness: .2, inside: 1 },
   needle:    { color: '#ff3b14', roughness: .6, inside: 1 },
 };
@@ -165,46 +166,76 @@ const LAMP = {
       lampGlow = 0.; diffuseColor.rgb = vec3(.47, .455, .42) * b; }`,
 };
 
+// the same for the Audi 100: one red band over the whole lid
+LAMP.tail100 = `
+    { float a = abs(vWP.z) * .9737, h = vWP.y + .0168, b, dot_ = 0., white = 0.; vec2 q = vec2(a, h);
+      if (a > .5905) {
+        float x = vWP.x; q = a < .72 ? vec2(a * .885 - x * .46, h) : vec2(x, h); vec2 d = vec2((a - .676) / .030, (h - .785) / .075);
+        b = .50 + .85 * exp(-dot(d, d)) + .20 * step(a, .652); dot_ = step(a, .652) + .35;
+        b *= .74 + .26 * smoothstep(.0014, .0032, abs(a - .652));
+      } else if (a > .386) {
+        vec2 d = vec2((a - .437) / .020, (h - .790) / .062), e = vec2((a - .532) / .032, (h - .790) / .082); b = .50 + 1.05 * exp(-dot(d, d)) + .62 * exp(-dot(e, e)); dot_ = .8;
+        b *= .72 + .28 * smoothstep(.0014, .0032, a - .386);
+      } else {
+        b = .40; vec2 r = smoothstep(vec2(.0012), vec2(-.0012), abs(vec2(a - .3435, h - .756)) - vec2(.0405, .0455)); white = r.x * r.y;
+      }
+      vec2 w = q * 6.2832 / vec2(.0036, .0043); float px = max(fwidth(w.x), fwidth(w.y)), soft = clamp(1.35 - px * .42, 0., 1.);
+      b *= mix(1., .55 + 1.8 * pow(.5 + .5 * cos(w.x), 1.5) * pow(.5 + .5 * cos(w.y), 1.5), soft * dot_ * .7);
+      float ribs = mix(.42, smoothstep(-.25, .35, cos((h - .756) * 6.2832 / .0076)), clamp(1.6 - fwidth(h) * 330., 0., 1.));
+      lampGlow = b * (1. - white * .6);
+      diffuseColor.rgb = mix(mix(vec3(.60, .004, .008), vec3(1., .15, .05), smoothstep(.85, 1.8, b)) * b, vec3(.62, .30, .27), white * ribs * .8); }`;
+// its turn signals: fine level ribs and the bulb behind them
+LAMP.amber = `
+    if (vWP.x < -1.7) { float h = vWP.y, x = vWP.x, w = h * 6.2832 / .0052, soft = clamp(1.7 - fwidth(w) * .55, 0., 1.); vec2 d = vec2((abs(vWP.z) - .765) / .030, (h - .700) / .036);
+      float b = .62 + .75 * exp(-dot(d, d)) + .18 * exp(-pow((h - .765) / .012, 2.)); b *= 1. + .20 * sin(w) * soft;
+      diffuseColor.rgb = mix(diffuseColor.rgb, vec3(1., .42, .05), smoothstep(.9, 1.4, b) * .7) * b; }`;
+
 // soft halo in front of each headlamp, visible only from ahead
-function glow(T) {
+function glow(T, [lx, ly, lz]) {
   const c = document.createElement('canvas'); c.width = c.height = 128;
   const x = c.getContext('2d'), g = x.createRadialGradient(64, 64, 0, 64, 64, 64);
   for (const [at, a] of [[0, 1], [.12, .62], [.3, .22], [.6, .05], [1, 0]]) g.addColorStop(at, `rgba(255,244,222,${a})`);
   x.fillStyle = g; x.fillRect(0, 0, 128, 128);
   const map = new T.CanvasTexture(c), both = new T.Group(); map.colorSpace = T.SRGBColorSpace; both.visible = false;
-  for (const z of [-.525, .525]) {
+  for (const z of [-lz, lz]) {
     const s = new T.Sprite(new T.SpriteMaterial({ map, transparent: true, blending: T.AdditiveBlending, depthTest: false, depthWrite: false, toneMapped: false }));
-    s.position.set(-2.13, .662, z); s.scale.setScalar(.80); s.renderOrder = 5; both.add(s);
+    s.position.set(lx, ly, z); s.scale.setScalar(.80); s.renderOrder = 5; both.add(s);
   }
   both.face = eye => { for (const s of both.children) { const d = eye.clone().sub(s.position).normalize(); s.material.opacity = Math.max(0, Math.min(1, (-d.x - .12) / .75)) ** 1.4; } };
   return both;
 }
 
-export function dress(T, root, floorMap) {
+const num = v => (+v).toFixed(4), vec = v => `vec3(${v.map(num).join()})`;
+
+export function dress(T, root, floorMap, car) {
+  const { open } = car, big = car.id === '100', eye = vec(car.eye), inner = vec(car.mirrors.inner), [ox, oy, oz] = car.mirrors.outer;
   const made = {}, shared = { floorMap: { value: floorMap }, lift: { value: 0 }, cut: { value: 9 }, gain: { value: 1 }, home: { value: new T.Matrix4() }, rear: { value: null }, rearWay: { value: new T.Matrix4() }, rearOn: { value: 0 }, town: { value: new T.Vector4() } };
   const make = name => {
-    const { glass, lamp, flutes, inside, weave, grain, ...props } = SPEC[name] || { color: '#ff00ff' };
+    const { glass, lamp: lamp_, flutes, inside, weave, grain, burl, ...props } = { ...(SPEC[name] || { color: '#ff00ff' }) }, lamp = big && lamp_ === 'tail' ? 'tail100' : big && name === 'lensamber' ? 'amber' : lamp_;
+    if (car.cabin[name]) props.color = car.cabin[name];
     const m = new T.MeshPhysicalMaterial(props); m.name = name;
     if (glass !== undefined) { m.transparent = true; m.opacity = glass; m.depthWrite = false; }
     if (name === 'under' || name === 'paint' || name === 'black' || name === 'headliner') m.side = T.DoubleSide;   // these are seen from inside too
-    const kind = [name === 'paint' && 'paint', name === 'mirror' && 'mirror', lamp, flutes && 'flutes', glass !== undefined && 'glass', weave && 'weave', grain && 'grain'].filter(Boolean).join() || 'plain';
-    m.customProgramCacheKey = () => kind;                 // materials with the same edits share one program
+    const foot = open.keep && name === 'black', kind = [foot && 'foot', name === 'paint' && 'paint', name === 'mirror' && 'mirror', lamp, flutes && 'flutes', glass !== undefined && 'glass', weave && 'weave', grain && 'grain', burl && 'burl'].filter(Boolean).join() || 'plain';
+    m.customProgramCacheKey = () => kind + car.id;                 // materials with the same edits share one program
     m.onBeforeCompile = s => {
-      Object.assign(s.uniforms, shared, { inside: { value: inside || 0 }, weave: { value: weave || 0 }, stays: { value: name === 'seat' || name === 'cloth' ? 9 : inside && name !== 'headliner' && name !== 'belt' ? 1.02 : 0 }, rib: { value: flutes || 0 } });
+      Object.assign(s.uniforms, shared, { inside: { value: inside || 0 }, weave: { value: weave || 0 }, stays: { value: name === 'seat' || name === 'cloth' ? 9 : inside && name !== 'headliner' && name !== 'belt' ? open.trim : 0 }, rib: { value: flutes || 0 } });
       s.vertexShader = s.vertexShader
         .replace('#include <common>', '#include <common>\nattribute vec3 color; varying float vAO; varying vec3 vWP, vGP; uniform mat4 home;')
         .replace('#include <project_vertex>', '#include <project_vertex>\nvAO = color.r; vGP = (modelMatrix * vec4(transformed, 1.)).xyz; vWP = (home * vec4(vGP, 1.)).xyz;');      // on the street the car moves: home leads back to its own coordinates
       let f = s.fragmentShader.replace('#include <common>', '#include <common>\nvarying float vAO; varying vec3 vWP, vGP; uniform mat4 home; uniform sampler2D floorMap; uniform float lift, gain, inside, rib, weave, cut, stays; float lampGlow = 1.;' + ACROSS);
       // open top: everything above the window line is left out, except the seats, the wheel, the outside mirrors and the wipers
-      f = f.replace('#include <clipping_planes_fragment>', '#include <clipping_planes_fragment>\nfloat cutAt = cut + .0285 * (vWP.x + .22); if (vWP.y > max(cutAt - (inside > 0. ? .035 : 0.), cut < 1.2 ? stays : 0.) && abs(vWP.z) < .76 - (vWP.y - .955) * .45 && vWP.x > -.74) discard;');
+      f = f.replace('#include <clipping_planes_fragment>', `#include <clipping_planes_fragment>\nfloat cutAt = cut + ${num(open.slope)} * (vWP.x + .22); if (vWP.y > max(cutAt - (inside > 0. ? .035 : 0.), cut < 1.2 ? stays : 0.) && abs(vWP.z) < ${num(open.half)} - (vWP.y - ${num(open.y + .004)}) * .45 && vWP.x > ${num(open.x)}${foot ? ` && !(abs(vWP.z) > ${num(open.keep[2])} && vWP.x > ${num(open.keep[0])} && vWP.x < ${num(open.keep[1])} && vWP.y < 1.08)` : ''}) discard;`);
       // woven cloth and grained plastic, fading out before they can shimmer
-      if (weave || grain) f = f.replace('#include <common>', `#include <common>
+      if (weave || grain || burl) f = f.replace('#include <common>', `#include <common>
         float h3(vec3 p){ p = fract(p * .3183099 + .1); p *= 17.; return fract(p.x * p.y * p.z * (p.x + p.y + p.z)); }
         float n3(vec3 x){ vec3 i = floor(x), f = fract(x); f = f * f * (3. - 2. * f);
           return mix(mix(mix(h3(i), h3(i + vec3(1,0,0)), f.x), mix(h3(i + vec3(0,1,0)), h3(i + vec3(1,1,0)), f.x), f.y), mix(mix(h3(i + vec3(0,0,1)), h3(i + vec3(1,0,1)), f.x), mix(h3(i + vec3(0,1,1)), h3(i + vec3(1,1,1)), f.x), f.y), f.z); }`);
       if (grain) f = f.replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
         { vec3 q = vWP * 1000.; float w = clamp(1.4 - length(fwidth(q)) * .9, 0., 1.);
           if (w > 0.) { float a = n3(q); vec3 g = vec3(n3(q + vec3(.35,0,0)), n3(q + vec3(0,.35,0)), n3(q + vec3(0,0,.35))) - a; normal = normalize(normal - (viewMatrix * vec4(g, 0.)).xyz * .38 * w); } }`);
+      if (burl) f = f.replace('#include <color_fragment>', `#include <color_fragment>
+        { vec3 q = vWP * vec3(20., 60., 20.); float k = n3(q) * .6 + n3(q * 2.7) * .4, l = .5 + .5 * sin(k * 34. + n3(q * 7.) * 3.); diffuseColor.rgb *= mix(.45, 1.55, l * .55 + k * .45); }`);      // walnut
       if (weave) f = f.replace('#include <color_fragment>', `#include <color_fragment>
         { // along the cloth: across the car, and up or back, whichever lies in the surface
           vec3 n = abs(normalize(cross(dFdx(vWP), dFdy(vWP)))); vec2 q = abs(vWP.z) > .68 ? vWP.xy : vec2(vWP.z, n.y > .75 ? vWP.x : vWP.y);
@@ -220,8 +251,8 @@ export function dress(T, root, floorMap) {
         { float w = vWP.z * 6.2832 / .0090, soft = clamp(1.7 - fwidth(w) * .55, 0., 1.);
           normal = normalize(normal + (viewMatrix * vec4(0., 0., 1., 0.)).xyz * sin(w) * rib * soft);
           // when switched on, the light sits round the bulb of the main lamp and fades towards its edges
-          float a = abs(vWP.z); vec2 e = vec2((a - .525) / .115, (vWP.y - .662) / .062);
-          lampGlow = a < .6555 ? (.10 + 1.25 * exp(-1.7 * dot(e, e))) * (1. + .42 * sin(w) * soft) : .015; }`)
+          float a = abs(vWP.z); vec2 e = vec2((a - ${num(car.lamp[2])}) / .115, (vWP.y - ${num(car.lamp[1])}) / .062);
+          lampGlow = a < ${num(car.split)} ? (.10 + 1.25 * exp(-1.7 * dot(e, e))) * (1. + .42 * sin(w) * soft) : .015; }`)
         .replace('#include <emissivemap_fragment>', 'totalEmissiveRadiance *= lampGlow;');
       if (lamp) f = f.replace('#include <color_fragment>', '#include <color_fragment>' + LAMP[lamp])
                      .replace('#include <emissivemap_fragment>', 'totalEmissiveRadiance *= lampGlow;');
@@ -250,7 +281,7 @@ export function dress(T, root, floorMap) {
         if (lift > 0.) { vec3 c = gl_FragColor.rgb * gain * toneMappingExposure; float m = min(c.r, min(c.g, c.b)); gl_FragColor.rgb = (c + (m < .04 ? .4 * sqrt(max(m, 0.)) - m : .04)) / toneMappingExposure; }`);
       // mirrors show the road behind: a picture taken by a camera that looks back
       if (name === 'mirror') f = f.replace('#include <common>', '#include <common>\nuniform sampler2D rear; uniform mat4 rearWay; uniform float rearOn;').replace('#include <opaque_fragment>', `#include <opaque_fragment>
-        if (rearOn > .5) { vec3 C = abs(vWP.z) < .3 ? vec3(-.256, 1.252, 0.) : vec3(-.489, 1.012, sign(vWP.z) * .836), E = vec3(.27, 1.135, .355);      // each one is set for the driver's eyes, slightly domed
+        if (rearOn > .5) { vec3 C = abs(vWP.z) < .3 ? ${inner} : vec3(${num(ox)}, ${num(oy)}, sign(vWP.z) * ${num(oz)}), E = ${eye};      // each one is set for the driver's eyes, slightly domed
           vec3 way = normalize(vec3(1., -.045, abs(vWP.z) < .3 ? 0. : sign(vWP.z) * .13)), n = normalize(normalize(E - C) + way + (vWP - C) * .9), r = reflect(normalize(vWP - E), n); vec4 q = rearWay * vec4(transpose(mat3(home)) * r, 0.); vec2 u = clamp(q.xy / max(q.w, .001) * .5 + .5, .002, .998); gl_FragColor.rgb = texture2D(rear, vec2(u.x, u.y)).rgb * .88; }`);
       // glass: reflections stay bright although the pane itself is see-through
       if (glass !== undefined) f = f.replace('#include <opaque_fragment>', `
@@ -271,7 +302,7 @@ export function dress(T, root, floorMap) {
     set('reflector', '#ffeccb', 1.1); set('lens', '#fff3dc', .7);
     set('mark', '#ffb070', .55); set('needle', '#ff3010', .9); set('cold', '#4f8fe0', .5); made.lcd.emissiveIntensity = on ? 1.1 : .55; made.glow.visible = on;
   };
-  made.glow = glow(T); root.add(made.glow);
+  made.glow = glow(T, car.lamp); root.add(made.glow);
   made.setInside = on => { shared.lift.value = on ? 1 : 0; return on ? 2 : 1; };   // returns the exposure to use
   made.setRear = (picture, way) => { shared.rearOn.value = picture ? 1 : 0; shared.rear.value = picture; if (way) shared.rearWay.value.copy(way); };
   made.setGain = k => { shared.gain.value = k; };

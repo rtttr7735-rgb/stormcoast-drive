@@ -16,6 +16,12 @@ canvas:focus-visible { box-shadow: inset 0 0 0 3px var(--ink); }
 
 header { position: fixed; top: max(18px, env(safe-area-inset-top, 0px)); left: clamp(16px, 3vw, 40px); max-width: min(420px, calc(100vw - 96px)); pointer-events: none; }
 h1 { font: 700 clamp(32px, 4.4vw, 52px)/1.05 "Audi 80 title", "Arial Black", system-ui, sans-serif; letter-spacing: -.01em; }
+/* the number in the title is the switch between the two cars */
+#cars { display: inline-flex; gap: .04em; margin-left: -.06em; pointer-events: auto; }
+#cars button { min-width: 44px; min-height: 44px; margin: -8px 0; padding: 0 .12em; border: 0; border-radius: 6px; background: none; color: #6d6b66; font: inherit; letter-spacing: inherit; cursor: pointer; text-decoration: underline; text-decoration-thickness: 2px; text-underline-offset: .16em; }
+#cars [aria-pressed=true] { color: var(--ink); text-decoration: none; cursor: default; }
+#cars button:hover { color: var(--ink); }
+.changing #panel, .changing #tools { opacity: .5; pointer-events: none; }
 header > p { margin-top: 4px; }
 details { pointer-events: auto; width: fit-content; max-width: 100%; }
 summary { display: inline-flex; align-items: center; min-height: 44px; cursor: pointer; color: var(--soft); text-decoration: underline; text-underline-offset: 4px; text-decoration-thickness: 1px; list-style: none; }

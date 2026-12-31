@@ -8,9 +8,9 @@ def rbox_n(size,r=None):
 from shapely.geometry import Polygon, LineString, box
 RP=Plan([(3.5670,0),(3.5655,.13),(3.5600,.27),(3.5510,.40),(3.5380,.50),(3.5150,.59),(3.4750,.668),(3.4100,.7330),(3.3200,.7760),(3.2000,.8010),(3.0600,.8200),(2.9500,.8330),(2.8350,.8420)],rear=True)
 sd=lambda t: S.smooth(.50,1.10,np.abs(t))
-_zb=PI([0,.55,.80,1.05,1.30],[.352,.350,.340,.318,.270]); zbot=lambda t:_zb(np.clip(np.abs(t),0,1.30))
+_zb=PI([0,.55,.80,1.05,1.30],[.386,.385,.382,.374,.366] if C4 else [.352,.350,.340,.318,.270]); zbot=lambda t:_zb(np.clip(np.abs(t),0,1.30))
 zt=lambda t: lerp(.5800,.5730,sd(t)); zb=lambda t: lerp(.4890,.4765,sd(t)); z0=lambda t: lerp(.6135,.5880,S.smooth(.45,1.05,np.abs(t)))
-_c=PI([0,.25,.55,.80,1.],[-.052,-.030,-.0120,-.0035,0.]); _s=PI([0,.25,.55,.80,1.],[-.050,-.033,-.0130,-.0035,0.])
+_c=PI([0,.25,.55,.80,1.],np.array([-.052,-.030,-.0120,-.0035,0.])*(.34 if C4 else 1)); _s=PI([0,.25,.55,.80,1.],np.array([-.050,-.033,-.0130,-.0035,0.])*(.34 if C4 else 1))
 def rb_low(t,v): # v 0 bottom .. .14 at the strip
     k=np.clip(v/.14,0,1); z=zbot(t)+(zb(t)-zbot(t))*k; x,y=RP(t); nx,ny=RP.n(t); o=lerp(_c(k),_s(k),sd(t)); return np.stack([x+nx*o,y+ny*o,z],-1)
 def rb_strip(t,v):
@@ -37,7 +37,9 @@ def bumperR():
         r.append((t,q))
     r=np.array(r); n=n_=460; b=np.c_[np.linspace(r[-1,0],-r[-1,0],n),np.zeros(n)]; 
     # exhaust cut-out on the left side (negative y): raises the bottom edge
-    ta,tb=RP.at_y(-.350),RP.at_y(-.536); w=np.clip((b[:,0]-tb)/(ta-tb),0,1); cut=S.smooth(0,.16,w)*(1-S.smooth(.84,1,w)); b[:,1]=.040*cut
+    ta,tb=RP.at_y(-.350),RP.at_y(-.536); w=np.clip((b[:,0]-tb)/(ta-tb),0,1); cut=S.smooth(0,.16,w)*(1-S.smooth(.84,1,w)); b[:,1]=0 if C4 else .040*cut
+    if C4:               # black valance below the paint, arched over the exhaust
+        t=np.linspace(-r[-1,0],r[-1,0],240); w=np.clip((t-tb)/(ta-tb),0,1); up_=.045*S.smooth(0,.2,w)*(1-S.smooth(.8,1,w)); x,y=RP(t); nx,ny=RP.n(t); G=np.stack([np.stack([x-nx*d,y-ny*d,np.maximum(zbot(t)-h,0)+up_*u],-1) for d,h,u in((.030,-.004,0),(.0185,.0015,0),(.020,.030,.3),(.030,.070,.8),(.045,.092,1),(.075,.096,1))],1); V,N,F=grid(G); o.add('black',*((V,N,F) if (N[:,0].mean()>0) else (V,-N,F[:,::-1])))
     l=np.r_[r,b[1:-1],(r*[-1,1])[::-1],np.c_[np.linspace(-r[0,0],r[0,0],n),np.full(n,.14)][1:-1]]
     panel(o,'paint',C,[l],gap=0,R=.0022,rnd=.003,h=.024,hmax=.06,uvloops=True,depth=.022,lip=0,steps=3,tol=2.2e-4)
     # top ledge
@@ -45,8 +47,9 @@ def bumperR():
     band(o,'gap',RP,et(.4765)-.004,lambda t:[zb(t)-.02,zb(t)+.02,zt(t)-.02,zt(t)+.02],.0095)
     # rubbing strip in three pieces: centre and two corners
     C=PChart(rb_strip,flip=1); a,b=tx(2.923),tx(2.987); tj=RP.at_y(.566); kw=dict(gap=.0014,R=.0030,rnd=.004,h=.022,hmax=.05,uvloops=True,depth=.012,lip=0,steps=3,tol=3.5e-4)
-    panel(o,'black',C,[np.r_[np.c_[np.linspace(-tj,tj,n),np.full(n,.0012)],np.c_[np.linspace(tj,-tj,n),np.full(n,.0888)]]],**kw)
-    for s in(1,-1):
+    if C4: l=np.r_[np.c_[np.linspace(tj,b,n),np.full(n,.0012)],np.c_[np.linspace(b,a,24),np.linspace(.0012,.0888,24)][1:-1],np.c_[np.linspace(a,tj,n),np.full(n,.0888)]]; panel(o,'black',C,[np.r_[l,(l*[-1,1])[::-1]]],**{**kw,'rnd':.012})
+    else: panel(o,'black',C,[np.r_[np.c_[np.linspace(-tj,tj,n),np.full(n,.0012)],np.c_[np.linspace(tj,-tj,n),np.full(n,.0888)]]],**kw)
+    for s in(1,-1)[:0 if C4 else 2]:
         l=np.r_[np.c_[np.linspace(tj,b,n),np.full(n,.0012)],np.c_[np.linspace(b,a,24),np.linspace(.0012,.0888,24)][1:-1],np.c_[np.linspace(a,tj,n),np.full(n,.0888)]]*[s,1]; panel(o,'black',C,[l],**kw)
     C=PChart(lambda t,v:rb_strip(t,v)-np.stack([RP.n(t)[0]*.0045,RP.n(t)[1]*.0045,0*t],-1),flip=1)
     for s in(1,-1):
@@ -58,6 +61,7 @@ def lampR():
     lk=LL[(LL[:,2]<.8790)&(LL[:,2]>.7030)]
     out=loop(TLO,TLs,TLB,lk[::-1]); kw=dict(R=.0032,rnd=.004,h=.009,hmax=.026,depth=.012,lip=.010,steps=4)
     panel(o,'lensred',C,[out],gap=.0045,**kw)
+    if C4: return o      # the lid carries one red band, see platepanel
     # lamp on the boot lid: red part and clear part
     zt_=lambda y:np.full_like(y,.8790); zb_=lambda y:np.interp(y,[0,.5875],[.7000,.7030]); Cl=Chart(lo,(2.95,.25,.78),(1,.12,0),off=-.0006)
     def quad(y0,y1): a=np.linspace(y1,y0,60); b=np.linspace(.8790,float(zb_(y0)),40); c=np.linspace(y0,y1,60); d=np.linspace(float(zb_(y1)),.8790,40); return rear(lo,np.r_[np.c_[a,zt_(a)],np.c_[np.full(40,y0),b][1:-1],np.c_[c,zb_(c)],np.c_[np.full(40,y1),d][1:-1]])
@@ -65,16 +69,20 @@ def lampR():
 def platepanel():
     o=M(); C=Chart(lo,(2.6,0,.78),(1,0,0),off=.0002); w=.3060; k=90
     rect=lambda y,za,zb_,r:rear(lo,resample(rrect(2*y,zb_-za,r,6)+[0,(za+zb_)/2],.004,True))
-    a=rect(w,.7010,.8780,.004); b=rect(.2860,.7190,.8560,.012); panel(o,'black',C,[a,b],gap=.004,R=.0030,rnd=.003,h=.010,hmax=.03,depth=.022,lip=0,steps=3,tol=2e-4)
+    a=rect(w,.7010,.8780,.004); b=rect(.2860,.7190,.8560,.012)
+    if C4:               # red band from gap to gap around the recess for the plate
+        y=np.linspace(-.5875,.5875,200); q=lambda y,z:rear(lo,np.c_[y,np.full(len(y),z)]); z=np.linspace(.703,.879,30)[1:-1]; b=rect(.2840,.7150,.8580,.010)
+        l=np.r_[q(y,.703),rear(lo,np.c_[np.full(28,.5875),z]),q(y[::-1],.879),rear(lo,np.c_[np.full(28,-.5875),z[::-1]])]; panel(o,'lensred',C,[l,b],gap=.0045,R=.0032,rnd=.004,h=.010,hmax=.026,depth=.022,lip=0,steps=4)
+    else: panel(o,'black',C,[a,b],gap=.004,R=.0030,rnd=.003,h=.010,hmax=.03,depth=.022,lip=0,steps=3,tol=2e-4)
     Cb=Chart(lo,(2.6,0,.78),(1,0,0),off=-.0205); panel(o,'black',Cb,[rect(.2920,.7130,.8620,.010)],gap=0,R=0,rnd=0,h=.02,hmax=.05,rings=False)
     # plate-lamp hood along the upper edge of the recess
     y=np.linspace(-.150,.150,24); P=rear(lo,np.c_[y,np.full(24,.8530)])-[.0085,0,0]; V,N,F=sweep(P,rrect(.012,.010,.003,2),up=(1,0,0)); o.add('black',V,N,F)
     # lock cylinder right of the plate
-    p=rear(lo,np.array([[.3430,.8590]]))[0]; V,N,F=lathe([(0,.0022),(.0070,.0024),(.0080,.0060),(.0118,.0062),(.0130,.0046),(.0134,-.004)],(1,0,0),36); o.add('chrome',V+p,N,F); V,N,F=rbox_n((.002,.0016,.0085)); o.add('gap',V+p+[.0022,0,0],N,F); return o
+    p=rear(lo,np.array([[.3620,.8370] if C4 else [.3430,.8590]]))[0]; V,N,F=lathe([(0,.0022),(.0070,.0024),(.0080,.0060),(.0118,.0062),(.0130,.0046),(.0134,-.004)],(1,0,0),36); o.add('hubcap' if C4 else 'chrome',V+p,N,F); V,N,F=rbox_n((.002,.0016,.0085)); o.add('gap',V+p+[.0022,0,0],N,F); return o
 def exhaust():
     o=M()
     for y in(-.402,-.482):
-        p=smoothline([(2.95,y+.03,.270),(3.16,y+.012,.288),(3.33,y,.318),(3.428,y-.002,.336),(3.490,y-.004,.329),(3.536,y-.006,.306)],.018); V,N,F=sweep(p,circ(.0245,20),caps=False); o.add('exhaust',V,N,F)
+        p=smoothline([(2.95,y+.03,.270),(3.16,y+.012,.288),(3.33,y,.318),(3.428,y-.002,.336),(3.490-.010*C4,y-.004,.329),(3.536-.020*C4,y-.006,.306)],.018); V,N,F=sweep(p,circ(.0245,20),caps=False); o.add('exhaust',V,N,F)
         t=unit(p[-1]-p[-2]); V,N,F=sweep(p[-7:],circ(.0225,20),caps=False); o.add('gap',V,-N,F[:,::-1]); 
         # rolled lip and dark plug
         V,N,F=lathe([(.0225,-.003),(.0226,.0004),(.0236,.0010),(.0245,.0002),(.0245,-.004)],t,20); o.add('exhaust',V+p[-1],N,F); V,N,F=lathe([(0,0),(.0226,0)],t,20); s=1 if (N@t).mean()>0 else -1; o.add('gap',V+p[-1]-t*.075,N*s,F if s>0 else F[:,::-1])

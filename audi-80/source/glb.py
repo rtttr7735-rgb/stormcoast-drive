@@ -5,7 +5,7 @@ def _lin(h): c=[int(h[i:i+2],16)/255 for i in(1,3,5)]; return [round(x/12.92 if 
 BASE={}
 for _n,(_c,_m,_r,_a) in dict(paint=('#9c0b12',0,.35,1),gap=('#050506',0,1,1),under=('#0c0c0d',0,1,1),black=('#222326',0,.56,1),chrome=('#e9ebed',1,.07,1),mirror=('#dfe5ea',1,.02,1),steel=('#26282b',.4,.55,1),exhaust=('#4c4d4f',1,.46,1),hubcap=('#a9adb2',.55,.36,1),tyre=('#2b2b2d',0,.82,1),
     glass=('#18231f',0,.02,.34),glassrear=('#141d1a',0,.02,.46),glassblk=('#040404',0,.05,1),lens=('#c9d0d4',0,.05,.14),lensred=('#a3040c',0,.2,1),smoke=('#8a8882',0,.3,1),lensamber=('#e0620a',0,.25,1),amberbulb=('#f08a14',0,.25,1),reflector=('#e2e6e9',1,.14,1),plate=('#ecece8',0,.38,1),ink=('#0b0b0c',0,.5,1),
-    seat=('#494b50',0,.96,1),cloth=('#5b5e64',0,1,1),dash=('#393a3d',0,.74,1),button=('#1f2022',0,.5,1),strip=('#2c2d30',0,.35,1),handle=('#1b1c1e',0,.4,1),face=('#141517',0,.6,1),mark=('#f0efe9',0,.6,1),lcd=('#ff8a2a',0,.6,1),cold=('#4f8fe0',0,.6,1),belt=('#1d1e20',0,.9,1),mat=('#2b2d31',0,1,1),wheelrim=('#242527',0,.58,1),carpet=('#303236',0,1,1),headliner=('#bdbab1',0,1,1),screen=('#16301f',0,.2,1),needle=('#ff3b14',0,.6,1)).items():
+    seat=('#494b50',0,.96,1),cloth=('#5b5e64',0,1,1),wood=('#4a2814',0,.3,1),dash=('#393a3d',0,.74,1),button=('#1f2022',0,.5,1),strip=('#2c2d30',0,.35,1),handle=('#1b1c1e',0,.4,1),face=('#141517',0,.6,1),mark=('#f0efe9',0,.6,1),lcd=('#ff8a2a',0,.6,1),cold=('#4f8fe0',0,.6,1),belt=('#1d1e20',0,.9,1),mat=('#2b2d31',0,1,1),wheelrim=('#242527',0,.58,1),carpet=('#303236',0,1,1),headliner=('#bdbab1',0,1,1),screen=('#16301f',0,.2,1),needle=('#ff3b14',0,.6,1)).items():
     BASE[_n]=dict(pbrMetallicRoughness=dict(baseColorFactor=_lin(_c)+[_a],metallicFactor=_m,roughnessFactor=_r))
     if _a<1: BASE[_n]['alphaMode']='BLEND'
     if _n in('paint','under','black'): BASE[_n]['doubleSided']=True
@@ -15,7 +15,7 @@ def _weld(q,n,a,F):
     p=q[i]; ok=(G[:,0]!=G[:,1])&(G[:,1]!=G[:,2])&(G[:,2]!=G[:,0])&(p[G[:,0]]!=p[G[:,1]]).any(1)&(p[G[:,1]]!=p[G[:,2]]).any(1)&(p[G[:,2]]!=p[G[:,0]]).any(1); G=G[ok]; u,w=np.unique(G,return_inverse=True); return i[u],w.reshape(-1,3)
 def write(path, meshes, nodes, extras=None):
     """meshes: {name: [(material, V, N, F, AO(0..1) or None)]}; nodes: [(nodename, meshname, translation, rotation_quat, scale)]"""
-    buf=bytearray(); views=[]; acc=[]; mats=[]; mi={}; G=dict(asset=dict(version='2.0',generator='audi80-build'),extensionsUsed=['KHR_mesh_quantization'],extensionsRequired=['KHR_mesh_quantization'])
+    buf=bytearray(); views=[]; acc=[]; mats=[]; mi={}; G=dict(asset=dict(version='2.0',generator='audi-build'),extensionsUsed=['KHR_mesh_quantization'],extensionsRequired=['KHR_mesh_quantization'])
     def view(b,target,stride=None):
         while len(buf)%4: buf.append(0)
         v=dict(buffer=0,byteOffset=len(buf),byteLength=len(b),target=target); 

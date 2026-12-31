@@ -1,5 +1,6 @@
 # Implicit body surfaces of the B4 saloon. x rearward from front axle, y to the car's right, z up (metres).
 import numpy as np
+from shape import C4
 from scipy.interpolate import CubicSpline
 def spl(pts):
     p=np.array(pts,float); f=CubicSpline(p[:,0],p[:,1],bc_type='natural'); lo,hi=p[0,0],p[-1,0]; a,b,da,db=f(lo),f(hi),f(lo,1),f(hi,1)
@@ -30,7 +31,7 @@ S=spl([(.10,-.098),(.20,-.069),(.31,-.040),(.42,-.0145),(.50,-.0035),(.58,0),(.6
 def flare(x,z): t=np.clip(1-arch_dist(x,z)/.088,0,1); return .0170*(t*t*(3-2*t))
 RIDGE=lambda x:.5775+.0142*(x-.36)      # body line above the side moulding
 def step(x,z): e=smooth(.300,.360,x)*(1-smooth(2.235,2.290,x)); return -.0032*(1-smooth(-.007,.001,z-RIDGE(x)))*e
-HAN=((1.391,.851),(2.218,.873))
+HAN=((1.365,.826),(2.262,.850)) if C4 else ((1.391,.851),(2.218,.873))
 def dish(x,z):
     r=0.
     for hx,hz in HAN: q=np.sqrt(((x-hx-.002)/.066)**2+((z-hz+.020)/.043)**2); r=r+.0155*(1-smooth(.30,1.0,q))

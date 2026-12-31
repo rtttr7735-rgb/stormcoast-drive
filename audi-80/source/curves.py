@@ -1,17 +1,23 @@
 # Outlines of the panels, lamps and windows as curves lying on the body surface.
 import numpy as np, surface as S
 from kit import *
+from shape import C4, keep
 lo,up,bd=S.f_low,S.f_up,S.f_body
 j=lambda *a: np.vstack(a)
 sl=lambda f,p,h=.003: side(f,smoothline(p,h)); tl=lambda f,p,h=.003: top(f,smoothline(p,h))
 c3=lambda f,p,h=.003: snap(f,smoothline(p,h))
+sillz=(lambda x:.3875-.0085*(x-.33)) if C4 else (lambda x:.3355+.0030*(x-.33))       # lower edge of the painted body
+# x of the sill line at: wing end, front, middle and rear shut lines, rear arch
+XA,XF,XM,XR,XB=(.340,.4695,1.5125,2.1735,2.276) if C4 else (.340,.471,1.517,2.153,2.276)
+ZF,ZB=(.5735,.5990) if C4 else (.556,.5930)         # where the bumper gaps meet the arches
+def rounded(a,b,r):       # two outlines that meet in a corner: the second one now begins with a round corner
+    da=np.linalg.norm(a-a[-1],axis=1); db=np.linalg.norm(b-b[0],axis=1); p,q=a[da>r],b[db>r]; t=np.linspace(0,1,14)[:,None]; return p,np.vstack([snap(lo,(1-t)**2*p[-1]+2*t*(1-t)*(a[-1]+b[0])/2+t*t*q[0]),q[1:]])
 # --- shut lines (car's right side, y>0) ---
-FSH=sl(bd,[(.519,.9405),(.500,.905),(.485,.855),(.475,.790),(.468,.700),(.4635,.600),(.4625,.520),(.4645,.430),(.471,.3360)])
-MSH=sl(bd,[(1.524,.9605),(1.513,.920),(1.509,.870),(1.5095,.780),(1.510,.680),(1.5085,.570),(1.509,.460),(1.517,.3385)])
-RSH=sl(bd,[(2.366,.9845),(2.381,.930),(2.389,.870),(2.392,.790),(2.385,.730),(2.357,.668),(2.300,.612),(2.258,.555),(2.222,.480),(2.186,.405),(2.153,.3405)])
+FSH=sl(bd,[(.519,.9405),(.500,.905),(.485,.855),(.475,.790),(.468,.700),(.4635,.600),(.4625,.520),(.4645,.430),(XF,sillz(XF))])
+MSH=sl(bd,[(1.524,.9605),(1.513,.920),(1.509,.870),(1.5095,.780),(1.510,.680),(1.5085,.570),(1.509,.460),(XM,sillz(XM))])
+RSH=sl(bd,[(2.366,.9845),(2.381,.930),(2.389,.870),(2.392,.790),(2.385,.730),(2.357,.668),(2.300,.612),(2.258,.555),(2.222,.480),(2.186,.405)]+([] if C4 else [(2.153,.3405)])+[(XR,sillz(XR))]*C4)
 belt=lambda x:np.interp(x,[.533,.75,1.086,1.575,2.026,2.376,2.757],[.9405,.9405,.9475,.9610,.9735,.9845,.9930])
 def beltline(x0,x1): x=np.linspace(x0,x1,int(abs(x1-x0)/.004)+2); z=np.interp(x,np.linspace(.5,2.8,60),np.convolve(np.pad(belt(np.linspace(.5,2.8,60)),4,'edge'),np.ones(9)/9,'valid')); return side(bd,np.c_[x,z])
-sillz=lambda x:.3355+.0030*(x-.33)
 def sill(x0,x1): x=np.linspace(x0,x1,int(abs(x1-x0)/.006)+2); return side(bd,np.c_[x,sillz(x)])
 def arch(which,z0,z1,off=0.):      # opening outline from front foot (z0) over the top to rear foot (z1)
     A=S.ARCH[which]; cx,cz=A['c']; r=A['r']+off; a=np.linspace(np.pi,0,160); p=np.c_[cx+r*np.cos(a),cz+r*np.sin(a)]
@@ -28,6 +34,10 @@ HLT=front(lo,smoothline([(.4215,.7275),(.500,.7275),(.578,.7265),(.6510,.7245),(
 HLO=c3(lo,[(-.676,.736,.7195),(-.678,.758,.680),(-.670,.772,.635),(-.6645,.7795,.586)])
 HLB=front(lo,smoothline([(.7600,.5875),(.690,.5880),(.600,.5900),(.500,.5935),(.4025,.5975)]))
 HLI=front(lo,smoothline([(.4215,.7275),(.414,.690),(.407,.640),(.4025,.5975)]))
+if C4:                 # longer turn signal with round corners, reaching along the wing
+    HLT=j(front(lo,smoothline([(.4215,.7275),(.500,.7275),(.578,.7265),(.6510,.7245),(.690,.7230)])),side(lo,smoothline([(-.665,.7215),(-.600,.7205),(-.518,.7195)])))
+    HLO=side(lo,smoothline([(-.518,.7195),(-.513,.690),(-.522,.640),(-.545,.5870)])); HLB=j(side(lo,smoothline([(-.545,.5870),(-.600,.5870),(-.665,.5875)])),front(lo,smoothline([(.7560,.5876),(.690,.5880),(.600,.5900),(.500,.5935),(.4025,.5975)])))
+    HLT,HLO=rounded(HLT,HLO,.026); HLO,HLB=rounded(HLO,HLB,.034)
 # glass & daylight opening
 WSs=c3(up,[(.497,.7075,.9445),(.580,.683,1.013),(.661,.657,1.071),(.770,.614,1.145),(.875,.574,1.212),(.980,.531,1.271),(1.072,.4935,1.3165)])
 WSt=c3(up,[(1.072,.4935,1.3165),(1.060,.400,1.330),(1.049,.250,1.339),(1.042,.120,1.3435),(1.040,0,1.3445)])
@@ -41,6 +51,7 @@ LL=rear(lo,smoothline([(.5875,.8790),(.5875,.7030),(.5875,.6170)]))
 TLO=c3(lo,[(3.468,.5875,.8790),(3.450,.6440,.8790),(3.424,.6830,.8790),(3.384,.7200,.8790),(3.335,.7440,.8790)])
 TLs=side(lo,smoothline([(3.300,.8740),(3.2915,.8400),(3.2925,.7950),(3.3015,.7600),(3.3200,.7300),(3.3480,.7100)]))
 TLB=c3(lo,[(3.362,.7560,.7040),(3.400,.7340,.7000),(3.425,.7080,.6990),(3.455,.6610,.6995),(3.480,.5875,.7030)])
+if C4: TLO,TLs=rounded(TLO,TLs,.030); TLs,TLB=rounded(TLs,TLB,.026)
 # feature lines that must be mesh edges: the body line above the moulding
 def ridge(x0,x1):
     x=np.linspace(x0,x1,int((x1-x0)/.008)+2); return [side(bd,np.c_[x,S.RIDGE(x)+d]) for d in(-.0072,-.0050,-.0030,-.0010,.0010)]
