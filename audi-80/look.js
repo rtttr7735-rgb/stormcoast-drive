@@ -3,6 +3,8 @@
 
 const FLOOR = { x0: -3.4, x1: 3.4, z0: -2.2, z1: 2.2 };
 
+import { ACROSS } from './mold.js';
+
 // chip = what the button shows, color = what the shader needs
 export const PAINTS = [
   { id: 'red',    name: 'Красный',     chip: '#b5121b', color: '#9c0b12', metal: 0,   rough: .50 },
@@ -179,20 +181,20 @@ function glow(T) {
 }
 
 export function dress(T, root, floorMap) {
-  const made = {}, shared = { floorMap: { value: floorMap }, lift: { value: 0 }, cut: { value: 9 } };
+  const made = {}, shared = { floorMap: { value: floorMap }, lift: { value: 0 }, cut: { value: 9 }, gain: { value: 1 }, home: { value: new T.Matrix4() }, rear: { value: null }, rearWay: { value: new T.Matrix4() }, rearOn: { value: 0 }, town: { value: new T.Vector4() } };
   const make = name => {
     const { glass, lamp, flutes, inside, weave, grain, ...props } = SPEC[name] || { color: '#ff00ff' };
     const m = new T.MeshPhysicalMaterial(props); m.name = name;
     if (glass !== undefined) { m.transparent = true; m.opacity = glass; m.depthWrite = false; }
     if (name === 'under' || name === 'paint' || name === 'black' || name === 'headliner') m.side = T.DoubleSide;   // these are seen from inside too
-    const kind = [name === 'paint' && 'paint', lamp, flutes && 'flutes', glass !== undefined && 'glass', weave && 'weave', grain && 'grain'].filter(Boolean).join() || 'plain';
+    const kind = [name === 'paint' && 'paint', name === 'mirror' && 'mirror', lamp, flutes && 'flutes', glass !== undefined && 'glass', weave && 'weave', grain && 'grain'].filter(Boolean).join() || 'plain';
     m.customProgramCacheKey = () => kind;                 // materials with the same edits share one program
     m.onBeforeCompile = s => {
       Object.assign(s.uniforms, shared, { inside: { value: inside || 0 }, weave: { value: weave || 0 }, stays: { value: name === 'seat' || name === 'cloth' ? 9 : inside && name !== 'headliner' && name !== 'belt' ? 1.02 : 0 }, rib: { value: flutes || 0 } });
       s.vertexShader = s.vertexShader
-        .replace('#include <common>', '#include <common>\nattribute vec3 color; varying float vAO; varying vec3 vWP;')
-        .replace('#include <project_vertex>', '#include <project_vertex>\nvAO = color.r; vWP = (modelMatrix * vec4(transformed, 1.)).xyz;');
-      let f = s.fragmentShader.replace('#include <common>', '#include <common>\nvarying float vAO; varying vec3 vWP; uniform sampler2D floorMap; uniform float lift, inside, rib, weave, cut, stays; float lampGlow = 1.;');
+        .replace('#include <common>', '#include <common>\nattribute vec3 color; varying float vAO; varying vec3 vWP, vGP; uniform mat4 home;')
+        .replace('#include <project_vertex>', '#include <project_vertex>\nvAO = color.r; vGP = (modelMatrix * vec4(transformed, 1.)).xyz; vWP = (home * vec4(vGP, 1.)).xyz;');      // on the street the car moves: home leads back to its own coordinates
+      let f = s.fragmentShader.replace('#include <common>', '#include <common>\nvarying float vAO; varying vec3 vWP, vGP; uniform mat4 home; uniform sampler2D floorMap; uniform float lift, gain, inside, rib, weave, cut, stays; float lampGlow = 1.;' + ACROSS);
       // open top: everything above the window line is left out, except the seats, the wheel, the outside mirrors and the wipers
       f = f.replace('#include <clipping_planes_fragment>', '#include <clipping_planes_fragment>\nfloat cutAt = cut + .0285 * (vWP.x + .22); if (vWP.y > max(cutAt - (inside > 0. ? .035 : 0.), cut < 1.2 ? stays : 0.) && abs(vWP.z) < .76 - (vWP.y - .955) * .45 && vWP.x > -.74) discard;');
       // woven cloth and grained plastic, fading out before they can shimmer
@@ -232,20 +234,24 @@ export function dress(T, root, floorMap) {
       f = f.replace('#include <aomap_fragment>', `
         float ao = inside > 0. ? mix(pow(vAO, mix(1., .72, lift)), 1., .06 + .05 * lift) : vAO;
         vec3 Rw = inverseTransformDirection(reflect(-geometryViewDir, geometryNormal), viewMatrix);
-        float fl = 1.;
+        vec3 town_ = across(vGP, Rw); Rw = mat3(home) * Rw; float fl = 1.;
         if (Rw.y < -.02) { vec3 h = vWP + Rw * (-vWP.y / Rw.y); vec2 u = vec2((h.x + 3.4) / 6.8, (2.2 - h.z) / 4.4);
           vec2 e = smoothstep(vec2(-.02), vec2(.06), u) * smoothstep(vec2(1.02), vec2(.94), u);
           fl = mix(1., texture2D(floorMap, clamp(u, 0., 1.)).r, e.x * e.y * smoothstep(-.02, -.12, Rw.y)); }
         float nv = saturate(dot(geometryNormal, geometryViewDir));
         float so = saturate(pow(nv + ao, exp2(-16. * material.roughness - 1.)) - 1. + ao);
         reflectedLight.indirectDiffuse *= ao;
-        reflectedLight.indirectSpecular *= so * fl;
+        reflectedLight.indirectSpecular *= so * fl * town_; reflectedLight.directDiffuse *= inside > 0. ? .55 * smoothstep(.40, .85, vAO) : smoothstep(.02, .40, vAO);
         #ifdef USE_CLEARCOAT
-          clearcoatSpecularIndirect *= saturate(ao * 1.6) * fl;
+          clearcoatSpecularIndirect *= saturate(ao * 1.6) * fl * town_;
         #endif`);
       // the film curve swallows dark tones: undo that in the cabin, or grey plastic turns black and blue
       if (inside) f = f.replace('#include <opaque_fragment>', `#include <opaque_fragment>
-        if (lift > 0.) { vec3 c = gl_FragColor.rgb * toneMappingExposure; float m = min(c.r, min(c.g, c.b)); gl_FragColor.rgb = (c + (m < .04 ? .4 * sqrt(max(m, 0.)) - m : .04)) / toneMappingExposure; }`);
+        if (lift > 0.) { vec3 c = gl_FragColor.rgb * gain * toneMappingExposure; float m = min(c.r, min(c.g, c.b)); gl_FragColor.rgb = (c + (m < .04 ? .4 * sqrt(max(m, 0.)) - m : .04)) / toneMappingExposure; }`);
+      // mirrors show the road behind: a picture taken by a camera that looks back
+      if (name === 'mirror') f = f.replace('#include <common>', '#include <common>\nuniform sampler2D rear; uniform mat4 rearWay; uniform float rearOn;').replace('#include <opaque_fragment>', `#include <opaque_fragment>
+        if (rearOn > .5) { vec3 C = abs(vWP.z) < .3 ? vec3(-.256, 1.252, 0.) : vec3(-.489, 1.012, sign(vWP.z) * .836), E = vec3(.27, 1.135, .355);      // each one is set for the driver's eyes, slightly domed
+          vec3 way = normalize(vec3(1., -.045, abs(vWP.z) < .3 ? 0. : sign(vWP.z) * .13)), n = normalize(normalize(E - C) + way + (vWP - C) * .9), r = reflect(normalize(vWP - E), n); vec4 q = rearWay * vec4(transpose(mat3(home)) * r, 0.); vec2 u = clamp(q.xy / max(q.w, .001) * .5 + .5, .002, .998); gl_FragColor.rgb = texture2D(rear, vec2(u.x, u.y)).rgb * .88; }`);
       // glass: reflections stay bright although the pane itself is see-through
       if (glass !== undefined) f = f.replace('#include <opaque_fragment>', `
         vec3 spec = totalSpecular; float sa = clamp(max(max(spec.r, spec.g), spec.b), 0., 1.);
@@ -257,13 +263,20 @@ export function dress(T, root, floorMap) {
   };
   root.traverse(o => { if (o.isMesh) { const n = o.material.name; o.material = made[n] || (made[n] = make(n)); if (made[n].transparent) o.renderOrder = 2; } });
   made.setPaint = p => { made.paint.color.set(p.color); made.paint.metalness = p.metal; made.paint.roughness = p.rough; };
+  let lit = false, braking = false; const tail = () => { made.lensred.emissive.set(lit || braking ? '#ff0a10' : '#000'); made.lensred.emissiveIntensity = braking ? 2.4 : .75; };
+  made.setBrake = on => { if (!!on !== braking) { braking = !!on; tail(); } };
   made.setLights = on => {
+    lit = on; tail();
     const set = (n, c, i) => { if (made[n]) { made[n].emissive.set(on ? c : '#000'); made[n].emissiveIntensity = i; } };
-    set('reflector', '#ffeccb', 1.1); set('lens', '#fff3dc', .7); set('lensred', '#ff0a10', .75);
+    set('reflector', '#ffeccb', 1.1); set('lens', '#fff3dc', .7);
     set('mark', '#ffb070', .55); set('needle', '#ff3010', .9); set('cold', '#4f8fe0', .5); made.lcd.emissiveIntensity = on ? 1.1 : .55; made.glow.visible = on;
   };
   made.glow = glow(T); root.add(made.glow);
   made.setInside = on => { shared.lift.value = on ? 1 : 0; return on ? 2 : 1; };   // returns the exposure to use
+  made.setRear = (picture, way) => { shared.rearOn.value = picture ? 1 : 0; shared.rear.value = picture; if (way) shared.rearWay.value.copy(way); };
+  made.setGain = k => { shared.gain.value = k; };
+  made.setHome = m => { m ? shared.home.value.copy(m).invert() : shared.home.value.identity(); };
+  made.setTown = v => { shared.town.value = v || new T.Vector4(); };
   made.setCut = y => { shared.cut.value = y; };
   made.setPaint(PAINTS[0]);
   return made;

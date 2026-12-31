@@ -1,6 +1,6 @@
 import { PAINTS, studio, stage, floor, dress } from './look.js';
 
-const MODEL = 'audi-80.glb', MODEL_TEXT = 'audi-80.json', MODEL_BYTES = 6548704;          // size is only used for the progress bar
+const MODEL = 'audi-80.glb', MODEL_TEXT = 'audi-80.json', MODEL_BYTES = 6553460;          // size is only used for the progress bar
 const $ = id => document.getElementById(id);
 const canvas = $('view'), still = matchMedia('(prefers-reduced-motion: reduce)');
 const store = { get: k => { try { return localStorage.getItem(k); } catch { return null; } }, set: (k, v) => { try { localStorage.setItem(k, v); } catch { /* private window */ } } };
@@ -176,6 +176,48 @@ async function main() {
     if (r < near - 1e-4 || r > far + 1e-4) place(th, ph, clamp(r, near, far), t.toArray());
   }
 
+  // ---------- on the street ----------
+  let drive = null, driving = false, coming = false, callTimer; const thousands = n => Math.round(n).toLocaleString('ru'), record = () => +store.get('audi80-record') || 0;
+  const touchy = matchMedia('(pointer: coarse)').matches; document.body.classList.toggle('touch', touchy);
+  async function ride() {
+    if (coming || driving) return; coming = true; touched = true; setSpin(false); $('go').disabled = true; $('go').textContent = 'Строю улицу…'; const breath = () => pause(20); await pause(60);
+    try {
+      if (!drive) {
+        const { createDrive } = await import('./drive.js'); settle(); tween = null; const back = renderer.toneMappingExposure;
+        drive = await createDrive(T, { renderer, root, mats, settle: breath }); renderer.toneMappingExposure = back;
+      }
+      canvas.classList.remove('on'); await pause(still.matches ? 0 : 330); tween = null; orbit.enabled = false; mats.setCut(9); drive.resize(W, H); drive.enter(); renderer.toneMappingExposure = drive.exposure; await renderer.compileAsync(drive.scene, drive.camera).catch(() => {});
+    } catch (e) { console.error(e); coming = false; $('go').disabled = false; $('go').textContent = 'Поехали'; tip('Не удалось построить улицу. Попробуйте ещё раз.'); canvas.classList.add('on'); return; }
+    driving = true; coming = false; document.body.classList.remove('inside'); document.body.classList.add('driving'); $('drive').hidden = $('camera').hidden = $('leave').hidden = false; $('result').hidden = true; $('go').disabled = false; $('go').textContent = 'Поехали'; $('record').textContent = 'Рекорд ' + thousands(record()); last = performance.now(); busy = frames = 0; drive.frame(0); canvas.classList.add('on'); canvas.focus({ preventScroll: true });
+    tip(touchy ? 'Обгоняйте впритирку и меняйте стороны: так очков больше' : 'Стрелки или WASD: газ, тормоз, руль. C: камера. Esc: выход');
+  }
+  async function leaveStreet() {
+    if (!driving) return; release(); canvas.classList.remove('on'); await pause(still.matches ? 0 : 330); if (!driving) return;
+    driving = false; drive.leave(); scene.add(root); document.body.classList.remove('driving'); $('drive').hidden = $('camera').hidden = $('leave').hidden = true; $('call').classList.remove('on'); hideTip(); orbit.enabled = true; view = 'start'; enter('start'); mark(); canvas.classList.add('on');
+  }
+  function again() { $('result').hidden = true; release(); drive.restart(); canvas.focus({ preventScroll: true }); }
+  function call(n) { const e = $('call'), many = drive.run.streak; e.textContent = n.text + (n.points ? ' +' + n.points : '') + (n.points && many > 1 ? ' ×' + Math.min(10, many) : ''); e.className = 'on ' + n.kind; clearTimeout(callTimer); callTimer = setTimeout(() => e.classList.remove('on'), n.kind === 'pass' ? 700 : 1300); }
+  function street(dt) {          // one moment of driving, and what the numbers on the glass say
+    drive.frame(dt); const r = drive.run; $('kmh').textContent = Math.round(drive.me.v * 3.6); $('points').textContent = thousands(r.points);
+    for (const n of r.news.splice(0)) if (n.kind !== 'crash') call(n);
+    if (r.over && $('result').hidden && drive.me.v < .5) {
+      const best = Math.max(record(), r.points), fresh = r.points > record(); store.set('audi80-record', best); $('record').textContent = 'Рекорд ' + thousands(best); $('crash').textContent = fresh ? 'Авария, зато рекорд' : 'Авария';
+      $('r-points').textContent = thousands(r.points); $('r-best').textContent = thousands(best); $('r-passed').textContent = r.passed; $('r-streak').textContent = r.best; $('r-way').textContent = ((drive.me.s - r.from) / 1000).toLocaleString('ru', { maximumFractionDigits: 1 }) + ' км'; $('r-top').textContent = Math.round(r.top * 3.6) + ' км/ч'; $('call').classList.remove('on'); $('result').hidden = false; $('again').focus({ preventScroll: true });
+    }
+  }
+  const HOLD = { ArrowLeft: 'left', KeyA: 'left', ArrowRight: 'right', KeyD: 'right', ArrowUp: 'gas', KeyW: 'gas', ArrowDown: 'brake', KeyS: 'brake', Space: 'brake' };
+  const press = (what, on) => { if (drive) drive.input[what] = on ? 1 : 0; document.querySelector(`[data-do=${what}]`).classList.toggle('on', !!on); }, release = () => ['left', 'right', 'gas', 'brake'].forEach(k => press(k, 0));
+  addEventListener('keydown', e => {
+    if (!driving || e.ctrlKey || e.metaKey || e.altKey) return; const what = HOLD[e.code]; if (e.code === 'Escape') return leaveStreet(); if (!$('result').hidden) return;
+    if (what && !(e.code === 'Space' && e.target.closest?.('button'))) { e.preventDefault(); press(what, 1); hideTip(); } else if (e.code === 'KeyC' && !e.repeat) $('camera').click();
+  });
+  addEventListener('keyup', e => { if (driving && HOLD[e.code]) press(HOLD[e.code], 0); }); addEventListener('blur', () => driving && release()); document.addEventListener('visibilitychange', () => driving && release());
+  for (const b of document.querySelectorAll('[data-do]')) {
+    b.onpointerdown = e => { e.preventDefault(); b.setPointerCapture?.(e.pointerId); press(b.dataset.do, 1); hideTip(); }; b.onpointerup = b.onpointercancel = b.onlostpointercapture = () => press(b.dataset.do, 0); b.oncontextmenu = e => e.preventDefault();
+  }
+  $('go').onclick = ride; $('leave').onclick = $('home').onclick = leaveStreet; $('again').onclick = again;
+  $('camera').onclick = () => { const c = drive.nextCamera(); tip(c.name); canvas.focus({ preventScroll: true }); };
+
   // ---------- keys ----------
   const key = (id, text, to) => { const b = document.createElement('button'); b.type = 'button'; b.className = 'key'; b.id = id; b.textContent = text; b.onclick = () => go(to); return b; };
   $('views').append(...Object.entries(VIEWS).filter(([, v]) => v.name).map(([id, v]) => key('view-' + id, v.name, id)), key('view-cabin', 'Салон', 'cabin'));
@@ -205,7 +247,7 @@ async function main() {
   orbit.addEventListener('start', () => { touched = true; setSpin(false); hideTip(); if (!inside && view) { view = ''; mark(); } });
   canvas.addEventListener('keydown', e => {
     const turn = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[e.key], zoom = { '+': .9, '=': .9, '-': 1.11 }[e.key];
-    if (!turn && !zoom || tween) return;
+    if (!turn && !zoom || tween || driving) return;
     e.preventDefault(); touched = true; setSpin(false); hideTip();
     const c = where(), s = inside ? -1 : 1;
     if (!inside) { view = ''; mark(); }
@@ -215,7 +257,7 @@ async function main() {
   // ---------- size and drawing ----------
   function resize() {
     const w = innerWidth, h = innerHeight; if (!w || !h) return;
-    W = w; H = h; renderer.setPixelRatio(ratio); renderer.setSize(W, H, false); lens();
+    W = w; H = h; renderer.setPixelRatio(ratio); renderer.setSize(W, H, false); if (driving) { drive.resize(W, H); return; } lens();
     if (!inside && !tween && (view || !touched)) { const c = where(), v = view ? goal(VIEWS[view]) : { ...c, r: fit(c.th, c.ph), aim: CENTRE }; place(v.th, v.ph, v.r, v.aim); }
     dirty = true;
   }
@@ -225,6 +267,7 @@ async function main() {
   let last = 0, turned = 0, quiet = 0, busy = 0, frames = 0, cost = 0, sharp = false;
   const full = ratio, detail = r => { if (renderer.getPixelRatio() !== r) renderer.setPixelRatio(r); };      // changing it empties the canvas: draw right after
   function draw() {
+    if (driving) return renderer.render(drive.scene, drive.camera);
     if (!inside) centre();
     else {      // in the cabin the wheel or two fingers work like binoculars
       const k = clamp(where().r / .12, .3, 1.25); orbit.rotateSpeed = -.42 * Math.min(1, k); camera.fov = Math.min(95, sight * k); camera.updateProjectionMatrix();
@@ -234,7 +277,8 @@ async function main() {
   function frame(now) {
     requestAnimationFrame(frame);
     const gone = (now - last) / 1000 || 0, dt = Math.min(.1, gone); last = now;
-    if (tween) step(Math.min(.34, gone));
+    if (driving) { street(Math.min(.25, gone)); dirty = true; }
+    else if (tween) step(Math.min(.34, gone));
     else {
       if (orbit.update(dt)) dirty = true;
       if (!inside) keepOut();
@@ -250,9 +294,9 @@ async function main() {
     // if the device cannot keep up, draw fewer pixels while the car is moving
     if (gone < 3) { busy += gone; frames++; }
     if (busy > 1 && frames > 2) {
-      cost = busy / frames; busy = frames = 0; const crawl = cost > .12, least = crawl ? .6 : 1;      // crawling: most likely no graphics card at all
+      cost = busy / frames; busy = frames = 0; const crawl = cost > .12, least = crawl ? .6 : driving ? .8 : 1;      // crawling: most likely no graphics card at all
       if (cost > .036 && ratio > least) ratio = Math.max(least, ratio * (crawl ? .55 : .75));
-      if (crawl) setSpin(false);
+      if (crawl) setSpin(false); if (driving && cost > .030) drive.setReach(.6);
     }
   }
 
@@ -266,6 +310,6 @@ async function main() {
   $('load').hidden = true; canvas.classList.add('on'); $('panel').style.visibility = $('tools').style.visibility = '';
   tip(matchMedia('(pointer: coarse)').matches ? 'Крутите пальцем, приближайте двумя' : 'Крутите машину мышью, приближайте колёсиком');
   requestAnimationFrame(frame);
-  window.viewer = { hull: HULL, go, orbit, camera, enter, renderer, draw: () => { dirty = true; }, get ratio() { return ratio; } };
+  window.viewer = { get drive() { return drive; }, ride, leaveStreet, get driving() { return driving; }, scene, hull: HULL, go, orbit, camera, enter, renderer, draw: () => { dirty = true; }, get ratio() { return ratio; } };
 }
 main();

@@ -116,6 +116,7 @@ def ic(k):
     if k=='fan': return unary_union([af.rotate(af.scale(DISC(.0028,0,.0024,12),1,.55,origin=(.0028,0)),b,origin=(0,0)) for b in(30,120,210,300)])
     if k=='face': return L_([a(-.002,.0035,.0017,0,360),[(-.002,.0012),(-.002,-.0025),(.002,-.0025),(.002,-.0060)],[(.0062,.0005),(.0015,.0005)]])
     if k=='seat': return L_([[(-.003,.005),(-.0018,-.002),(.0040,-.002)],[(-.002,-.0045),(.004,-.0045)]],.0013)
+def apart(m,node): r=M(); r.p={(node,mat):v for (_,mat),v in m.p.items()}; return r      # parts the page moves
 def dash():
     o=M()
     # padded top, a recessed strip and the lower half with the glove box
@@ -137,14 +138,15 @@ def dash():
     rows+=[hoop(.9790,-.0008),hoop(.9850,-.0035),hoop(.9870,-.0075),hoop(.9850,-.0115),hoop(.9780,-.0140),hoop(.9500,-.0165),hoop(.9230,-.0185)]; V,N,F=grid(np.stack(rows),closed_v=True); mid_=A3([0,YD,zc]); s=np.sign((((V-mid_)*[0,1,1]*N).sum(1))[:3*m].mean()); o.add('dash',*orient(V,N*s,F))
     # dials
     pl=plane((.9290,YD,zc),(.26,0,1.)); inner=Polygon(base-nr*.0100); flat(o,'button',inner,pl,0); glass_=RR(0,.004,.412,.132,.022,6); solid(o,'ink',glass_,pl,.0014,.0004); ang=lambda a0,a1,k:np.radians(a0+(a1-a0)*k)
-    def dial(u,v,r,val,a0,a1,major,minor,labels,hh,rl=.66,red=None,nw=.0016):
+    def dial(u,v,r,val,a0,a1,major,minor,labels,hh,rl=.66,red=None,nw=.0016,moves=None):
         solid(o,'button',DISC(u,v,r+.0035,64).difference(DISC(u,v,r,64)),pl,.0046,.0010); flat(o,'face',DISC(u,v,r,64),pl,.0017)
         tick=lambda k,L,w:af.translate(af.rotate(RR(0,0,L,w,w*.2,1),np.degrees(ang(a0,a1,k)),origin=(0,0)),u+np.cos(ang(a0,a1,k))*(r-.003-L/2),v+np.sin(ang(a0,a1,k))*(r-.003-L/2))
         flat(o,'mark',unary_union([tick(k,r*.17,r*.028) for k in np.linspace(0,1,major)]+[tick(k,r*.10,r*.014) for k in np.linspace(0,1,minor)]),pl,.0021)
         if red: a=ang(a0,a1,np.linspace(red,1,16)); flat(o,'needle',LineString(np.c_[u+np.cos(a)*(r-.0025),v+np.sin(a)*(r-.0025)]).buffer(.0011),pl,.0024)
         for k,t in labels: a=ang(a0,a1,k); say(o,pl,t,u+np.cos(a)*r*rl,v+np.sin(a)*r*rl,hh,.0021)
-        a=ang(a0,a1,val); solid(o,'needle',af.translate(af.rotate(Polygon([(-r*.16,-nw*.6),(r*.84,-nw*.28),(r*.84,nw*.28),(-r*.16,nw*.6)]),np.degrees(a),origin=(0,0)),u,v),pl,.0044,.0003); spin(o,'button',[(0,.0066),(r*.10,.0066),(r*.125,.0056),(r*.13,.002)],pl,u,v,0,24)
-    dial(-.0720,.008,.0520,0,222,-42,8,36,[(k/7,str(k)) for k in range(8)],.0078,.69,red=6.2/7); dial(.0720,.008,.0520,0,222,-42,12,23,[(k/11,str(k*20)) for k in range(12)],.0058,.67)
+        a=ang(a0,a1,val); q_=M() if moves else o; solid(q_,'needle',af.translate(af.rotate(Polygon([(-r*.16,-nw*.6),(r*.84,-nw*.28),(r*.84,nw*.28),(-r*.16,nw*.6)]),np.degrees(a),origin=(0,0)),u,v),pl,.0044,.0003); spin(o,'button',[(0,.0066),(r*.10,.0066),(r*.125,.0056),(r*.13,.002)],pl,u,v,0,24)
+        if moves: o.merge(apart(q_,moves))
+    dial(-.0720,.008,.0520,0,222,-42,8,36,[(k/7,str(k)) for k in range(8)],.0078,.69,red=6.2/7,moves='rev'); dial(.0720,.008,.0520,0,222,-42,12,23,[(k/11,str(k*20)) for k in range(12)],.0058,.67,moves='speed')
     dial(-.1640,-.006,.0255,.50,215,55,3,7,[(0,'C'),(1,'H')],.0056,.55,red=.88,nw=.0013); dial(.1640,-.006,.0255,.66,125,-35,3,9,[(0,'0'),(.5,'1/2'),(1,'1')],.0050,.50,nw=.0013)
     say(o,pl,'1/min x1000',-.0720,-.0100,.0034,.0021); say(o,pl,'km/h',.0720,-.0100,.0044,.0021)
     solid(o,'button',RR(-.0720,-.0270,.0260,.0100,.0015,2),pl,.0026); say(o,pl,'10:09',-.0720,-.0270,.0062,.0030,'lcd',.13)
@@ -179,17 +181,18 @@ def dash():
     pg=plane((.9400,.400,.6990),(.015,0,1.)); solid(o,'gap',RR(0,-.002,.400,.170,.018),pg,.0010); solid(o,'dash',RR(0,-.002,.393,.163,.016,6),pg,.0080,.0035); solid(o,'button',RR(-.02,.058,.078,.022,.005),pg,.0130,.0024); spin(o,'chrome',[(0,.0010),(.0050,.0010),(.0056,0)],pg,.004,.058,.0130,18)
     for yy in(-.655,.648): vent(o,plane((.8930,yy,.884),(.06,0,1.),(-.32 if yy>0 else .32,1.,0)),0,0,.074,.044)
     pk=plane((.9400,YD,.6900),(.015,0,1.)); solid(o,'gap',RR(0,-.010,.420,.150,.018),pk,.0008); solid(o,'dash',RR(0,-.010,.414,.144,.016,6),pk,.0065,.0030); solid(o,'button',RR(-.150,.030,.060,.016,.005),pk,.0110,.002)
-    # steering wheel with four spokes
-    cw=A3([1.1080,YD,.8000]); ax=unit(A3([.900,0,.436])); e1=A3([0,1.,0]); e2=np.cross(ax,e1); e2=e2 if e2[2]>0 else -e2; pw=lambda uv,h:cw+np.outer(np.asarray(uv)[:,0],e1)+np.outer(np.asarray(uv)[:,1],e2)+ax*np.reshape(h,(-1,1))
-    t=np.linspace(0,2*np.pi,96,endpoint=False); V,N,F=sweep(pw(np.c_[np.cos(t),np.sin(t)]*.1880,.0),circ(.0138,16,.0155),up=ax,closed=True); o.add('wheelrim',V,N,F)
+    # steering wheel with four spokes: a part of its own, the page turns it
+    w_=M(); cw=A3([1.1080,YD,.8000]); ax=unit(A3([.900,0,.436])); e1=A3([0,1.,0]); e2=np.cross(ax,e1); e2=e2 if e2[2]>0 else -e2; pw=lambda uv,h:cw+np.outer(np.asarray(uv)[:,0],e1)+np.outer(np.asarray(uv)[:,1],e2)+ax*np.reshape(h,(-1,1))
+    t=np.linspace(0,2*np.pi,96,endpoint=False); V,N,F=sweep(pw(np.c_[np.cos(t),np.sin(t)]*.1880,.0),circ(.0138,16,.0155),up=ax,closed=True); w_.add('wheelrim',V,N,F)
     hub=Polygon([(-.098,.052),(.098,.052),(.082,-.050),(.050,-.078),(-.050,-.078),(-.082,-.050)]).buffer(.016,quad_segs=8)
     def dome(d): return np.array([hub.buffer(-d,quad_segs=8).exterior.interpolate(a,normalized=True).coords[0] for a in np.linspace(0,1,90,endpoint=False)])
-    V,N,F=grid(np.stack([pw(dome(d),h) for d,h in((0,-.050),(0,-.022),(.0012,-.0165),(.004,-.0125),(.009,-.0095),(.018,-.0070),(.034,-.0050),(.050,-.0042))]),closed_v=True); N*=np.sign((N@ax).mean()); o.add('wheelrim',*orient(V,N,F)); flat(o,'wheelrim',Polygon(dome(.050)),pw,-.0042)
-    g=hub.buffer(-.0125); flat(o,'gap',g.difference(g.buffer(-.0012)),pw,-.0078)
+    V,N,F=grid(np.stack([pw(dome(d),h) for d,h in((0,-.050),(0,-.022),(.0012,-.0165),(.004,-.0125),(.009,-.0095),(.018,-.0070),(.034,-.0050),(.050,-.0042))]),closed_v=True); N*=np.sign((N@ax).mean()); w_.add('wheelrim',*orient(V,N,F)); flat(w_,'wheelrim',Polygon(dome(.050)),pw,-.0042)
+    g=hub.buffer(-.0125); flat(w_,'gap',g.difference(g.buffer(-.0012)),pw,-.0078)
     for sx in(-1,1):
         for (u0,v0),(u1,v1),w0,w1 in(((.090,.012),(.180,.030),.060,.036),((.058,-.062),(.112,-.146),.050,.032)):
-            k=np.linspace(0,1,7)[:,None]; p=A3([sx*u0,v0])*(1-k)+A3([sx*u1,v1])*k; pp=pw(p,0)-ax*(.026*(1-sm(0,1,k))+.002); d=unit(A3([sx*(u1-u0),v1-v0])); side_=e1*-d[1]+e2*d[0]; loft(o,'wheelrim',pp,np.linspace(w0,w1,7),np.linspace(.024,.018,7),side=side_,n=28,e=3.2,cap=False)
-    for k in(-1.5,-.5,.5,1.5): a2=np.linspace(0,2*np.pi,32,endpoint=False); V,N,F=sweep(pw(np.c_[k*.0165+.0106*np.cos(a2),-.010+.0106*np.sin(a2)],-.0034),circ(.0012,8),up=ax,closed=True); o.add('chrome',V,N,F)
+            k=np.linspace(0,1,7)[:,None]; p=A3([sx*u0,v0])*(1-k)+A3([sx*u1,v1])*k; pp=pw(p,0)-ax*(.026*(1-sm(0,1,k))+.002); d=unit(A3([sx*(u1-u0),v1-v0])); side_=e1*-d[1]+e2*d[0]; loft(w_,'wheelrim',pp,np.linspace(w0,w1,7),np.linspace(.024,.018,7),side=side_,n=28,e=3.2,cap=False)
+    for k in(-1.5,-.5,.5,1.5): a2=np.linspace(0,2*np.pi,32,endpoint=False); V,N,F=sweep(pw(np.c_[k*.0165+.0106*np.cos(a2),-.010+.0106*np.sin(a2)],-.0034),circ(.0012,8),up=ax,closed=True); w_.add('chrome',V,N,F)
+    o.merge(apart(w_,'steer'))
     V,N,F=lathe([(.060,-.060),(.056,-.090),(.050,-.100),(.050,-.260)],ax,40); o.add('dash',V+cw,N,F); V,N,F=lathe([(.0,-.045),(.050,-.045),(.060,-.060)],ax,40); o.add('button',V+cw,N,F)
     for sy,dz in((-1,.004),(1,.010)): p=smoothline(A3([cw-ax*.082+[0,sy*.040,0],cw-ax*.074+[0,sy*.090,dz],cw-ax*.066+[0,sy*.172,dz*2.2]]),.012); V,N,F=sweep(p,rrect(.020,.010,.004,3),up=ax,scale=np.interp(np.linspace(0,1,len(p)),[0,.6,.9,1],[.65,.85,1.1,.9])); o.add('button',V,N,F)
     kl=lambda uv,h:cw-ax*.150+e1*.050+np.outer(np.asarray(uv)[:,0],ax)+np.outer(np.asarray(uv)[:,1],e2)+e1*np.reshape(h,(-1,1)); spin(o,'steel',[(0,.020),(.013,.020),(.015,.018),(.015,-.01)],kl,0,-.020,0,24); solid(o,'button',RR(0,-.020,.018,.030,.006),kl,.056,.004)
